@@ -120,6 +120,7 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddNumberToObject(j, "heap_free", esp_get_free_heap_size());
     cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "heap_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON *w = cJSON_AddObjectToObject(j, "wifi");
     static const char *ws[] = { "setup", "connecting", "connected" };
     cJSON_AddStringToObject(w, "state", ws[zc_wifi_state()]);

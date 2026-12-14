@@ -247,7 +247,7 @@ static void spin_task(void *arg)
         { SendspinCodecFormat::OPUS, 2, 48000, 16 },
         { SendspinCodecFormat::PCM, 2, 48000, 16 }, { SendspinCodecFormat::PCM, 2, 44100, 16 },
     };
-    pc.audio_buffer_capacity = 512 * 1024;          /* encoded audio, PSRAM */
+    pc.audio_buffer_capacity = 2 * 1024 * 1024;     /* encoded audio, PSRAM: the server sends several seconds ahead in bursts */
     pc.psram_stack = true;
     pc.fixed_delay_us = 0;
     auto &player = s_client->add_player(std::move(pc));
