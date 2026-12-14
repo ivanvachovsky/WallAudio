@@ -17,6 +17,7 @@
 #include "resampler.h"
 #include "zlink.h"
 #include "esp_log.h"
+#include "esp_audio_simple_dec.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -67,7 +68,8 @@ static struct {
     volatile bool wait_cont, cont;
     volatile bool resp_ready; char resp[MAX_REQ]; size_t resp_len;
     volatile bool done_event, fail_event;
-    /* PCM format */
+    /* format: codec 'p' PCM or 'f' FLAC; for FLAC the decoder reports the PCM layout */
+    volatile char codec;
     volatile bool fmt_known;
     uint32_t rate; uint8_t bytes, ch; bool big;
     volatile uint64_t bytes_rx;
@@ -211,7 +213,7 @@ static void send_helo(bool reconnect)
     char cap[256];
     snprintf(cap, sizeof(cap),
              "Model=squeezelite,ModelName=Zumungo Streamer-Amp,Firmware=%s,AccuratePlayPoints=1,HasDigitalOut=1,"
-             "MaxSampleRate=%lu,pcm,wav",
+             "MaxSampleRate=%lu,flc,pcm,wav",
              esp_app_get_description()->version, (unsigned long)(s_out_rate >= 96000 ? 96000 : 48000));
     send_msg("HELO", p, sizeof(p), cap, strlen(cap));
 }
@@ -243,6 +245,14 @@ static void set_pcm(uint8_t size_c, uint8_t rate_c, uint8_t ch_c, uint8_t end_c)
     if (s_s.ch < 1 || s_s.ch > 2) s_s.ch = 2;
     if (s_s.bytes < 1 || s_s.bytes > 4) s_s.bytes = 2;
     s_s.fmt_known = true;
+}
+
+static void set_codec(uint8_t codec, uint8_t size_c, uint8_t rate_c, uint8_t ch_c, uint8_t end_c)
+{
+    s_s.codec = codec == 'f' ? 'f' : 'p';
+    if (codec == 'f') { s_s.fmt_known = false; return; }            /* the FLAC stream says what it is */
+    if (codec != 'p' && codec != '?') ESP_LOGW(TAG, "server sent format '%c', which this box does not play", codec);
+    set_pcm(size_c, rate_c, ch_c, end_c);
 }
 
 /* ---------------- the audio stream (its own task) ---------------- */
@@ -317,6 +327,66 @@ static bool ring_push(const uint8_t *d, size_t n, uint32_t gen)
     return true;
 }
 
+/* where this track's samples begin, and at which rate they play */
+static void track_begins(const char *what)
+{
+    out_state_t o = s_o.out;
+    bool playing = (o == OUT_RUNNING || o == OUT_PAUSED || o == OUT_START_AT || o == OUT_WAIT_START) &&
+                   rs_fillf(&s_ring) > RS_HIST;
+    if (!playing) {
+        s_o.cur_rate = s_s.rate; s_o.next_pending = false;
+    } else {
+        /* queued behind a playing track (gapless). A different rate starts when the ring reaches it. */
+        s_o.next_start = s_ring.head; s_o.next_rate = s_s.rate; s_o.next_pending = true;
+    }
+    ESP_LOGI(TAG, "stream: %s %lu Hz, %u bit, %u ch", what, (unsigned long)s_s.rate, s_s.bytes * 8, s_s.ch);
+}
+
+/* FLAC: decode what arrived and push the PCM into the ring. Output is little-endian,
+   16-bit or packed 24-bit (checked in the ESP32 emulator with real FLAC files). */
+static uint8_t *s_dec_out;
+static uint32_t s_dec_cap;
+static bool flac_feed(esp_audio_simple_dec_handle_t dec, uint8_t *d, size_t n, bool eos, uint32_t gen, bool *first)
+{
+    esp_audio_simple_dec_raw_t raw = { .buffer = d, .len = (uint32_t)n, .eos = eos };
+    for (int guard = 0; guard < 64; guard++) {
+        esp_audio_simple_dec_out_t out = { .buffer = s_dec_out, .len = s_dec_cap };
+        esp_audio_err_t e = esp_audio_simple_dec_process(dec, &raw, &out);
+        if (e == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
+            uint8_t *nb = heap_caps_realloc(s_dec_out, out.needed_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!nb) { ESP_LOGE(TAG, "no memory for decoded audio"); return false; }
+            s_dec_out = nb; s_dec_cap = out.needed_size;
+            continue;
+        }
+        if (e != ESP_AUDIO_ERR_OK && !raw.consumed && !out.decoded_size) {
+            if (*first) { ESP_LOGW(TAG, "FLAC stream could not be decoded (%d)", e); return false; }
+            return true;                                      /* damaged frame mid-stream: wait for more */
+        }
+        if (out.decoded_size) {
+            if (*first) {
+                esp_audio_simple_dec_info_t info;
+                if (esp_audio_simple_dec_get_info(dec, &info) != ESP_AUDIO_ERR_OK || !info.sample_rate ||
+                    (info.bits_per_sample != 16 && info.bits_per_sample != 24 && info.bits_per_sample != 32) ||
+                    info.channel < 1 || info.channel > 2) {
+                    ESP_LOGW(TAG, "FLAC stream has a layout this box does not play");
+                    return false;
+                }
+                s_s.rate = info.sample_rate; s_s.bytes = info.bits_per_sample / 8; s_s.ch = info.channel;
+                s_s.big = false; s_s.fmt_known = true;
+                *first = false;
+                track_begins("FLAC");
+            }
+            size_t fb = (size_t)s_s.bytes * s_s.ch;
+            if (!ring_push(s_dec_out, out.decoded_size / fb * fb, gen)) return false;
+        }
+        if (!raw.consumed && !out.decoded_size) break;
+        raw.buffer += raw.consumed; raw.len -= raw.consumed; raw.consumed = 0;
+        if (!raw.len && !eos) break;
+        if (!raw.len && eos && !out.decoded_size) break;
+    }
+    return true;
+}
+
 static void stream_task(void *arg)
 {
     static uint8_t buf[8192];
@@ -354,6 +424,12 @@ static void stream_task(void *arg)
             continue;
         }
         s_s.resp_len = hn; s_s.resp_ready = true;
+        {
+            s_s.resp[hn] = 0;
+            char *eol = strstr(s_s.resp, "\r\n");
+            ESP_LOGI(TAG, "stream reply: %.*s%s", eol ? (int)(eol - s_s.resp) : 40, s_s.resp,
+                     strcasestr(s_s.resp, "chunked") ? " (chunked: not supported)" : "");
+        }
         if (s_ctl_task) xTaskNotifyGive(s_ctl_task);
         /* wait for "cont" (and "codc") from the server before reading the body */
         for (int i = 0; s_s.wait_cont && !s_s.cont && i < 1000 && s_s.gen == gen && !s_s.stop; i++) vTaskDelay(pdMS_TO_TICKS(10));
@@ -361,10 +437,24 @@ static void stream_task(void *arg)
         bool first = true;
         size_t carry_n = 0;
         bool ok = true;
-        while (s_s.gen == gen && !s_s.stop) {
+        const bool flac = s_s.codec == 'f';
+        esp_audio_simple_dec_handle_t dec = NULL;
+        if (flac) {
+            esp_audio_simple_dec_cfg_t cfg = { .dec_type = ESP_AUDIO_SIMPLE_DEC_TYPE_FLAC };
+            if (esp_audio_simple_dec_open(&cfg, &dec) != ESP_AUDIO_ERR_OK) { ESP_LOGE(TAG, "FLAC decoder did not open"); dec = NULL; ok = false; }
+        }
+        while (ok && s_s.gen == gen && !s_s.stop) {
             int k = recv(fd, buf + carry_n, sizeof(buf) - carry_n, 0);
-            if (k <= 0) { ok = k == 0; break; }
+            if (k < 0) { ok = false; break; }
+            if (k == 0) {
+                if (flac) ok = flac_feed(dec, buf, 0, true, gen, &first);   /* flush the last frame */
+                break;
+            }
             s_s.bytes_rx += k;
+            if (flac) {
+                if (!flac_feed(dec, buf, (size_t)k, false, gen, &first)) { ok = false; break; }
+                continue;
+            }
             size_t n = carry_n + k;
             size_t off = 0;
             if (first) {
@@ -373,17 +463,7 @@ static void stream_task(void *arg)
                 if (w > 0) off = w;
                 first = false;
                 if (!s_s.fmt_known) { ESP_LOGW(TAG, "stream format unknown"); ok = false; break; }
-                /* where this track's samples begin, and at which rate they play */
-                out_state_t o = s_o.out;
-                bool playing = (o == OUT_RUNNING || o == OUT_PAUSED || o == OUT_START_AT || o == OUT_WAIT_START) &&
-                               rs_fillf(&s_ring) > RS_HIST;
-                if (!playing) {
-                    s_o.cur_rate = s_s.rate; s_o.next_pending = false;
-                } else {
-                    /* queued behind a playing track (gapless). A different rate starts when the ring reaches it. */
-                    s_o.next_start = s_ring.head; s_o.next_rate = s_s.rate; s_o.next_pending = true;
-                }
-                ESP_LOGI(TAG, "stream: PCM %lu Hz, %u bit, %u ch%s", (unsigned long)s_s.rate, s_s.bytes * 8, s_s.ch, w > 0 ? " (wav)" : "");
+                track_begins(w > 0 ? "PCM (wav)" : "PCM");
             }
             size_t fb = (size_t)s_s.bytes * s_s.ch;
             size_t usable = (n - off) / fb * fb;
@@ -391,6 +471,7 @@ static void stream_task(void *arg)
             carry_n = n - off - usable;
             memmove(buf, buf + off + usable, carry_n);
         }
+        if (dec) esp_audio_simple_dec_close(dec);
         s_stream_fd = -1;
         close(fd);
         if (s_s.gen != gen) continue;
@@ -439,8 +520,7 @@ static void on_strm(const uint8_t *p, size_t n)
         break;
     case 's': {                                               /* start a stream */
         uint8_t autostart = p[1] - '0';
-        set_pcm(p[3], p[4], p[5], p[6]);
-        if (p[2] != 'p' && p[2] != '?') ESP_LOGW(TAG, "server sent format '%c': only PCM is asked for", p[2]);
+        set_codec(p[2], p[3], p[4], p[5], p[6]);
         uint8_t threshold_kb = p[7];
         uint8_t out_threshold = p[12];                        /* tenths of a second */
         uint16_t port; memcpy(&port, p + 18, 2);
@@ -505,8 +585,7 @@ static void on_frame(const char *op, const uint8_t *p, size_t n)
     } else if (!memcmp(op, "cont", 4)) {
         s_s.cont = true;
     } else if (!memcmp(op, "codc", 4) && n >= 5) {
-        set_pcm(p[1], p[2], p[3], p[4]);
-        if (p[0] != 'p') ESP_LOGW(TAG, "server chose format '%c'", p[0]);
+        set_codec(p[0], p[1], p[2], p[3], p[4]);
     } else if (!memcmp(op, "aude", 4)) {
         /* power: the server stops the stream itself */
     }
