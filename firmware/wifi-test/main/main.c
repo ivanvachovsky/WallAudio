@@ -13,6 +13,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
 
 static const char *TAG = "test";
 static int s_vol = 30, s_max = 100;
@@ -56,12 +58,27 @@ static const zc_platform_t s_pf = {
     .radio_start = radio_start, .radio_audio = radio_audio, .radio_stop = radio_stop,
 };
 
+/* The USB serial port carries the log and the web installer's Wi-Fi setup (Improv). */
+static void uart_write(const uint8_t *d, size_t n) { uart_write_bytes(UART_NUM_0, d, n); }
+static void serial_task(void *arg)
+{
+    uint8_t buf[64];
+    for (;;) {
+        int n = uart_read_bytes(UART_NUM_0, buf, sizeof(buf), pdMS_TO_TICKS(100));
+        for (int i = 0; i < n; i++) zc_improv_feed(buf[i], NULL);
+    }
+}
+
 void app_main(void)
 {
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     ESP_LOGI(TAG, "Zumungo Wi-Fi test build");
     zc_start(&s_pf, "Streamer-Amp (Wi-Fi test board)");
+    uart_driver_install(UART_NUM_0, 1024, 2048, 0, NULL, 0);
+    uart_vfs_dev_use_driver(UART_NUM_0);
+    zc_improv_init(uart_write);
+    xTaskCreate(serial_task, "serial", 4096, NULL, 3, NULL);
     for (;;) {                                                   /* a heartbeat line every 30 s */
         vTaskDelay(pdMS_TO_TICKS(30000));
         char ip[16]; zc_wifi_ip(ip, sizeof(ip));

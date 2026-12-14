@@ -18,6 +18,7 @@
 #include "lwip/sockets.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/event_groups.h"
 
 static const char *TAG = "wifi";
 static esp_netif_t *s_sta, *s_ap;
@@ -27,6 +28,9 @@ static int64_t s_start_us;
 static int s_retry;
 static char s_ip[16];
 static TaskHandle_t s_dns_task;
+static EventGroupHandle_t s_ev;
+#define EV_GOT_IP BIT0
+#define EV_FAILED BIT1
 static esp_timer_handle_t s_retry_timer, s_apoff_timer;
 
 static void retry_now(void *arg) { esp_wifi_connect(); }
@@ -183,6 +187,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_roaming) { s_roaming = false; s_state = ZC_WIFI_CONNECTING; esp_wifi_connect(); return; }   /* to the chosen AP */
         unpin();                                                  /* any later drop: any access point will do */
         if (s_state == ZC_WIFI_CONNECTED) ESP_LOGW(TAG, "lost Wi-Fi (reason %d)", d->reason);
+        xEventGroupSetBits(s_ev, EV_FAILED);
         s_ip[0] = 0;
         if (s_state != ZC_WIFI_SETUP) s_state = ZC_WIFI_CONNECTING;
         zc_notify();
@@ -199,6 +204,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_state = ZC_WIFI_CONNECTED;
         s_retry = 0;
         s_ever_connected = true;
+        xEventGroupSetBits(s_ev, EV_GOT_IP);
         esp_wifi_set_rssi_threshold(ROAM_RSSI);
         wifi_ap_record_t ap = {0};
         esp_wifi_sta_get_ap_info(&ap);
@@ -213,8 +219,52 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+/* Tries a new network now (used by the web installer). Saves it only if it works. */
+esp_err_t zc_wifi_try(const char *ssid, const char *pass, int timeout_ms)
+{
+    wifi_config_t old, c;
+    esp_wifi_get_config(WIFI_IF_STA, &old);
+    c = old;
+    memset(c.sta.ssid, 0, sizeof(c.sta.ssid));
+    memset(c.sta.password, 0, sizeof(c.sta.password));
+    strlcpy((char *)c.sta.ssid, ssid, sizeof(c.sta.ssid));
+    strlcpy((char *)c.sta.password, pass, sizeof(c.sta.password));
+    c.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    c.sta.bssid_set = false; c.sta.channel = 0;
+    s_pinned = s_roaming = false;
+    bool had = s_have_creds;
+    s_have_creds = true;
+    esp_timer_stop(s_retry_timer);
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    xEventGroupClearBits(s_ev, EV_GOT_IP | EV_FAILED);
+    esp_wifi_set_config(WIFI_IF_STA, &c);
+    s_state = s_ap_on ? ZC_WIFI_SETUP : ZC_WIFI_CONNECTING;
+    esp_wifi_connect();
+    /* a few failed attempts are normal while the access point accepts us: wait for the address */
+    EventBits_t b = xEventGroupWaitBits(s_ev, EV_GOT_IP, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
+    if (b & EV_GOT_IP) {
+        zc_settings_t *st = malloc(sizeof(*st));
+        if (st) {
+            zc_settings_get(st);
+            strlcpy(st->wifi_ssid, ssid, sizeof(st->wifi_ssid));
+            strlcpy(st->wifi_pass, pass, sizeof(st->wifi_pass));
+            zc_settings_set(st);
+            free(st);
+        }
+        return ESP_OK;
+    }
+    ESP_LOGW(TAG, "could not join \"%s\"", ssid);
+    esp_wifi_disconnect();
+    esp_wifi_set_config(WIFI_IF_STA, &old);                     /* back to the saved network, if any */
+    s_have_creds = had;
+    if (had) esp_wifi_connect(); else ap_on();
+    return ESP_FAIL;
+}
+
 void zc_wifi_start(void)
 {
+    s_ev = xEventGroupCreate();
     s_start_us = esp_timer_get_time();
     esp_timer_create_args_t rt = { .callback = retry_now, .name = "wifi_retry" };
     esp_timer_create(&rt, &s_retry_timer);

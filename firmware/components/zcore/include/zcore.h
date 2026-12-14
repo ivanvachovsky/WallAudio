@@ -88,6 +88,11 @@ zc_wifi_t zc_wifi_state(void);
 int       zc_wifi_rssi(void);
 void      zc_wifi_ip(char *out, size_t n);
 
+/* Wi-Fi setup from the web installer (Improv over the USB serial port) */
+void      zc_improv_init(void (*write_fn)(const uint8_t *d, size_t n));
+void      zc_improv_feed(uint8_t b, void (*passthrough)(uint8_t));
+esp_err_t zc_wifi_try(const char *ssid, const char *pass, int timeout_ms);
+
 /* Internet radio */
 esp_err_t zc_radio_play_preset(int idx);               /* 0..5 */
 esp_err_t zc_radio_play_url(const char *url);

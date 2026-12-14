@@ -15,6 +15,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_console.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -192,13 +194,49 @@ static int cmd_bt(int argc, char **argv)
 
 static int cmd_reboot(int argc, char **argv) { esp_restart(); return 0; }
 
+/* The USB port carries both the test command line and the web installer's Wi-Fi setup (Improv). */
+static char s_line[128];
+static size_t s_line_n;
+
+static void usb_write(const uint8_t *d, size_t n) { usb_serial_jtag_write_bytes(d, n, pdMS_TO_TICKS(100)); }
+
+static void line_char(uint8_t c)
+{
+    if (c == '\r' || c == '\n') {
+        if (!s_line_n) return;
+        s_line[s_line_n] = 0;
+        printf("\n");
+        int ret;
+        esp_err_t e = esp_console_run(s_line, &ret);
+        if (e == ESP_ERR_NOT_FOUND) printf("unknown command; type 'help'\n");
+        s_line_n = 0;
+        printf("zamp> ");
+        fflush(stdout);
+    } else if (c == 8 || c == 127) {
+        if (s_line_n) { s_line_n--; printf("\b \b"); fflush(stdout); }
+    } else if (c >= 32 && s_line_n < sizeof(s_line) - 1) {
+        s_line[s_line_n++] = c;
+        putchar(c); fflush(stdout);                  /* echo */
+    }
+}
+
+static void console_task(void *arg)
+{
+    uint8_t buf[64];
+    for (;;) {
+        int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), pdMS_TO_TICKS(100));
+        for (int i = 0; i < n; i++) zc_improv_feed(buf[i], line_char);
+    }
+}
+
 static void console_start(void)
 {
-    esp_console_repl_t *repl = NULL;
-    esp_console_repl_config_t rc = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    rc.prompt = "zamp> ";
-    esp_console_dev_usb_serial_jtag_config_t uc = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&uc, &rc, &repl));
+    usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&uc));
+    usb_serial_jtag_vfs_use_driver();
+    esp_console_config_t cc = ESP_CONSOLE_CONFIG_DEFAULT();
+    cc.max_cmdline_length = sizeof(s_line);
+    ESP_ERROR_CHECK(esp_console_init(&cc));
     const esp_console_cmd_t cmds[] = {
         { .command = "status", .help = "everything at a glance", .func = cmd_status },
         { .command = "amp",    .help = "amp on|off", .func = cmd_amp },
@@ -213,7 +251,10 @@ static void console_start(void)
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) ESP_ERROR_CHECK(esp_console_cmd_register(&cmds[i]));
     esp_console_register_help_command();
-    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+    zc_improv_init(usb_write);
+    xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
+    printf("zamp> ");
+    fflush(stdout);
 }
 
 void app_main(void)
