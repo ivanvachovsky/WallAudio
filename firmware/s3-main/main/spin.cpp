@@ -64,18 +64,23 @@ static SemaphoreHandle_t s_md_lock;
 static char s_title[96], s_artist[64], s_album[64], s_art[200];
 
 /* ---------------- audio task side ---------------- */
+static std::atomic<uint32_t> s_stat_used{0}, s_stat_dry{0};
+static inline bool rs_filli_ok(void) { return rs_fillf(&s_ring) > RS_HIST; }
 static size_t render(float *lr, size_t frames)
 {
     if (s_flush.exchange(false)) {
         s_ring.base = s_ring.head; s_ring.frac = 0;
     }
     if (!s_active.load() || s_yield.load()) return 0;
-    if (rs_fillf(&s_ring) <= RS_HIST) return 0;
     uint64_t step = (uint64_t)((double)s_rate.load() / s_out_rate * 4294967296.0);
     uint32_t before = s_ring.base;
-    size_t got = rs_processf(&s_ring, step, lr, frames);
+    size_t got = rs_filli_ok() ? rs_processf(&s_ring, step, lr, frames) : 0;
     uint32_t used = s_ring.base - before;
-    if (used && s_player)
+    s_stat_used += used;
+    if (got < frames) s_stat_dry++;
+    /* Report every block, even an empty one: the library predicts when the next sample will be
+       heard from the latest report, so a block of silence must move that prediction on too. */
+    if (s_player)
         s_player->notify_audio_played(used, esp_timer_get_time() + OUT_LATENCY_US);
     return got;
 }
@@ -297,6 +302,17 @@ static void spin_task(void *arg)
                 was_yield = y;
                 s_client->update_state(y ? SendspinClientState::EXTERNAL_SOURCE : SendspinClientState::SYNCHRONIZED);
                 if (y) s_flush = true;
+            }
+            static int64_t stat_t0; static uint32_t stat_used0, stat_dry0;
+            if (now - stat_t0 >= 10000000) {
+                uint32_t u = s_stat_used.load(), d = s_stat_dry.load();
+                if (s_active.load() && stat_t0) {
+                    double expect = (now - stat_t0) / 1e6 * s_rate.load();
+                    ESP_LOGI(TAG, "played %lu frames (%+.0f ppm), empty blocks %lu, ring %ld",
+                             (unsigned long)(u - stat_used0), ((u - stat_used0) / expect - 1) * 1e6,
+                             (unsigned long)(d - stat_dry0), (long)rs_fillf(&s_ring));
+                }
+                stat_t0 = now; stat_used0 = u; stat_dry0 = d;
             }
             /* a new room name: the mDNS name follows; the server learns it when it reconnects */
             zc_full_name(name, sizeof(name));
