@@ -49,7 +49,8 @@ typedef struct {
     int   volume;                 /* % */
     bool  muted, room_on;
     const char *source;           /* "idle", "bluetooth", "radio", "spotify", "airplay", "server" */
-    char  title[96], artist[64];
+    char  title[96], artist[64], album[64];
+    char  art[200];               /* cover picture address, when the source gives one */
     bool  has_power;  float supply_v, current_a, amp_temp_c; const char *amp_state;
     bool  has_sensors; float lux, temp_c, rh; bool presence;
     bool  bt_connected, bt_pairing; char bt_peer[48];

@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define FW_VERSION "0.1.0-bringup"
 
 /* power.c — supply, input current, amplifier temperature */
@@ -115,7 +119,20 @@ void        radioplay_stop(void);
 float       radioplay_level_dbfs(void);
 
 /* slim.c — Squeezebox player for Music Assistant */
+/* Sendspin player (Music Assistant's own protocol, spin.cpp) */
+esp_err_t   spin_init(uint32_t out_rate);
+bool        spin_playing(void);
+bool        spin_connected(void);
+void        spin_yield(bool yes);       /* the box plays its own source: Sendspin steps aside */
+void        spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn);
+void        net_set_volume(int pct);    /* from the music server: like the keys, saved and reported */
+void        net_set_mute(bool mute);
+
 esp_err_t   slim_init(uint32_t out_rate);
 bool        slim_playing(void);
 bool        slim_connected(void);
 void        slim_pause(void);         /* remember the volume a few seconds after the last change */
+
+#ifdef __cplusplus
+}
+#endif

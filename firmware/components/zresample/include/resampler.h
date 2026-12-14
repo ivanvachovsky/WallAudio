@@ -8,6 +8,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define RS_TAPS    48
 #define RS_PHASES  128
 #define RS_HIST    (RS_TAPS / 2)          /* input frames needed on each side of the position */
@@ -43,3 +47,7 @@ typedef struct {
 
 size_t rs_processf(rs_ringf_t *r, uint64_t step, float *out, size_t n);
 static inline int32_t rs_fillf(const rs_ringf_t *r) { return (int32_t)(r->head - r->base); }
+
+#ifdef __cplusplus
+}
+#endif

@@ -140,8 +140,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
     cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
-    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : "");
-    cJSON_AddStringToObject(j, "art", rs->playing ? rs->art : "");
+    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : st.album);
+    cJSON_AddStringToObject(j, "art", rs->playing ? rs->art : st.art);
     if (st.has_power) {
         cJSON *p = cJSON_AddObjectToObject(j, "power");
         cJSON_AddNumberToObject(p, "supply_v", st.supply_v);
@@ -438,18 +438,18 @@ void zc_web_start(void)
     cfg.recv_wait_timeout = 15;
     if (httpd_start(&srv, &cfg) != ESP_OK) { ESP_LOGE(TAG, "web server did not start"); return; }
     const httpd_uri_t uris[] = {
-        { "/", HTTP_GET, h_index, NULL },
-        { "/api/state", HTTP_GET, h_state, NULL },
-        { "/api/settings", HTTP_GET, h_settings_get, NULL },
-        { "/api/settings", HTTP_POST, h_settings_post, NULL },
-        { "/api/control", HTTP_POST, h_control, NULL },
-        { "/api/radio", HTTP_POST, h_radio, NULL },
-        { "/api/scan", HTTP_GET, h_scan, NULL },
-        { "/api/wifi", HTTP_POST, h_wifi, NULL },
-        { "/api/update", HTTP_POST, h_update, NULL },
-        { "/api/reboot", HTTP_POST, h_reboot, NULL },
-        { "/api/log", HTTP_GET, h_log, NULL },
-        { "/api/level", HTTP_GET, h_level, NULL },
+        { .uri = "/", .method = HTTP_GET, .handler = h_index, .user_ctx = NULL },
+        { .uri = "/api/state", .method = HTTP_GET, .handler = h_state, .user_ctx = NULL },
+        { .uri = "/api/settings", .method = HTTP_GET, .handler = h_settings_get, .user_ctx = NULL },
+        { .uri = "/api/settings", .method = HTTP_POST, .handler = h_settings_post, .user_ctx = NULL },
+        { .uri = "/api/control", .method = HTTP_POST, .handler = h_control, .user_ctx = NULL },
+        { .uri = "/api/radio", .method = HTTP_POST, .handler = h_radio, .user_ctx = NULL },
+        { .uri = "/api/scan", .method = HTTP_GET, .handler = h_scan, .user_ctx = NULL },
+        { .uri = "/api/wifi", .method = HTTP_POST, .handler = h_wifi, .user_ctx = NULL },
+        { .uri = "/api/update", .method = HTTP_POST, .handler = h_update, .user_ctx = NULL },
+        { .uri = "/api/reboot", .method = HTTP_POST, .handler = h_reboot, .user_ctx = NULL },
+        { .uri = "/api/log", .method = HTTP_GET, .handler = h_log, .user_ctx = NULL },
+        { .uri = "/api/level", .method = HTTP_GET, .handler = h_level, .user_ctx = NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);

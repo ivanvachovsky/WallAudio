@@ -27,8 +27,10 @@ static void get_state(zc_state_t *s)
     s->volume = audio_get_volume();
     s->muted = audio_get_mute();
     s->room_on = amp_state() != AMP_OFF;
-    s->source = s_radio_on ? "radio" : slim_playing() ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
-    if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
+    bool spin = !s_radio_on && spin_playing();
+    s->source = s_radio_on ? "radio" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
+    if (spin) spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
+    else if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
     s->has_power = true;
     s->supply_v = p.pvdd_v; s->current_a = p.current_a; s->amp_temp_c = p.amp_temp_c;
     s->amp_state = amp_state_name(amp_state());
@@ -64,6 +66,13 @@ static void set_volume(int v)
     net_volume_changed();
 }
 static void set_mute(bool m) { audio_set_mute(m); zc_notify(); }
+void net_set_volume(int pct)
+{
+    audio_set_volume(pct);
+    btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
+    net_volume_changed();
+}
+void net_set_mute(bool m) { set_mute(m); }
 static void set_room_on(bool on)
 {
     s_room_on = on;
@@ -89,9 +98,9 @@ static void apply_settings(const zc_settings_t *c)
     }
 }
 
-static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); radioplay_start(codec); zc_notify(); }
+static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); spin_yield(true); radioplay_start(codec); zc_notify(); }
 static void radio_audio(const uint8_t *d, size_t n) { radioplay_feed(d, n); }
-static void radio_stop(void) { radioplay_stop(); s_radio_on = false; zc_notify(); }
+static void radio_stop(void) { radioplay_stop(); s_radio_on = false; spin_yield(false); zc_notify(); }
 
 static float get_level(void) { return audio_src_peak_dbfs(); }
 static void get_levels(float lv[4]) { audio_src_levels(lv); }

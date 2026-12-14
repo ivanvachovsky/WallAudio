@@ -191,9 +191,9 @@ static void publish_state(void)
     cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
     cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
-    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : "");
+    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : st.album);
     static char last_art[200] = "\x01";                       /* publish the cover address only when it changes */
-    const char *art = rs->playing ? rs->art : "";
+    const char *art = rs->playing ? rs->art : st.art;
     if (strcmp(last_art, art)) {
         char t[64]; snprintf(t, sizeof(t), "%s/art", s_base);
         pub(t, art, true);

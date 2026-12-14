@@ -275,6 +275,7 @@ void app_main(void)
     net_start();                                     /* settings, Wi-Fi, settings page, home server */
     ESP_ERROR_CHECK(audio_init(net_audio_rate()));   /* clocks must run before the Bluetooth chip streams */
     if (slim_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "music server player not started");
+    if (spin_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "Sendspin player not started");
     if (radioplay_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "radio player not started");
     ESP_ERROR_CHECK(sensors_init());
     mic_power(false);                                /* no voice pipeline yet: mics off */

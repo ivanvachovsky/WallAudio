@@ -641,6 +641,10 @@ static void ctl_task(void *arg)
     bool reconnect = false;
     for (;;) {
         while (zc_wifi_state() != ZC_WIFI_CONNECTED) vTaskDelay(pdMS_TO_TICKS(1000));
+        /* Sendspin first: Music Assistant finds the box over mDNS and connects within seconds.
+           Squeezebox is the fallback for servers without Sendspin. */
+        for (int i = 0; i < 30 && !spin_connected(); i++) vTaskDelay(pdMS_TO_TICKS(1000));
+        if (spin_connected()) { while (spin_connected()) vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
         uint32_t ip = discover();
         if (!ip) ip = home_server_ip();
         if (!ip) { vTaskDelay(pdMS_TO_TICKS(10000)); continue; }
@@ -680,6 +684,7 @@ static void ctl_task(void *arg)
             }
             int64_t now = esp_timer_get_time();
             if (now - last_rx > 35000000) { ESP_LOGW(TAG, "music server silent: reconnecting"); break; }
+            if (spin_connected()) { ESP_LOGI(TAG, "music server uses Sendspin now: leaving Squeezebox"); break; }
             /* events from the stream and the audio side */
             if (s_s.resp_ready) { s_s.resp_ready = false; send_msg("RESP", s_s.resp, s_s.resp_len, NULL, 0); }
             if (s_o.ev_track_started) {
