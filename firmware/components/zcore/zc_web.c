@@ -121,6 +121,7 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    cJSON_AddStringToObject(j, "reset", zc_reset_reason());
     cJSON *w = cJSON_AddObjectToObject(j, "wifi");
     static const char *ws[] = { "setup", "connecting", "connected" };
     cJSON_AddStringToObject(w, "state", ws[zc_wifi_state()]);
@@ -396,7 +397,9 @@ static esp_err_t h_log(httpd_req_t *r)
 {
     char *b = malloc(12288);
     if (!b) return httpd_resp_send_500(r);
-    size_t n = zc_log_copy(b, 12288);
+    char q[16] = "";
+    bool prev = httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && strstr(q, "prev=1");
+    size_t n = prev ? zc_log_prev_copy(b, 12288) : zc_log_copy(b, 12288);
     httpd_resp_set_type(r, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     esp_err_t e = httpd_resp_send(r, b, n);
@@ -404,8 +407,7 @@ static esp_err_t h_log(httpd_req_t *r)
     return e;
 }
 
-/* small and fast: the page polls it several times a second for its level meter */
-/* CPU use per task since the last call, for diagnosing audio dropouts */
+/* CPU use per task since start, for diagnosing audio dropouts */
 static esp_err_t h_tasks(httpd_req_t *r)
 {
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
@@ -422,6 +424,7 @@ static esp_err_t h_tasks(httpd_req_t *r)
 #endif
 }
 
+/* small and fast: the page polls it several times a second for its level meter */
 static esp_err_t h_level(httpd_req_t *r)
 {
     const zc_platform_t *pf = zc_platform();

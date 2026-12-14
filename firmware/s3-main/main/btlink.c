@@ -11,6 +11,8 @@
 #include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_attr.h"
 #include "freertos/semphr.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -252,7 +254,7 @@ esp_err_t btlink_init(const char *name, uint32_t rate, bt_event_cb_t cb)
     btlink_reset();
     ESP_RETURN_ON_ERROR(uart_open(), TAG, "uart");
     xTaskCreatePinnedToCore(rx_task, "btlink", 4096, NULL, 7, &s_rx_task, 0);
-    xTaskCreatePinnedToCore(updater_task, "btupd", 6144, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(updater_task, "btupd", 6144, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM stack: no flash writes here */
     return ESP_OK;
 }
 

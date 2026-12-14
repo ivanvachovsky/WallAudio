@@ -14,6 +14,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_attr.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 #include "cJSON.h"
@@ -410,7 +412,8 @@ void zc_radio_init(void)
     s_lock = xSemaphoreCreateMutex();
     s_q = xQueueCreate(4, sizeof(cmd_t));
     s_st.preset = -1;
-    xTaskCreate(radio_task, "zc_radio", 12288, NULL, 6, NULL);   /* the platform decodes in this task */
+    /* stacks in PSRAM: internal RAM is kept for Wi-Fi, TLS and DMA. Neither task writes flash. */
+    xTaskCreatePinnedToCoreWithCaps(radio_task, "zc_radio", 12288, NULL, 6, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* the platform decodes in this task */
     s_art_q = xQueueCreate(1, 96);
-    xTaskCreate(art_task, "zc_art", 6144, NULL, 3, NULL);
+    xTaskCreatePinnedToCoreWithCaps(art_task, "zc_art", 6144, NULL, 3, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }

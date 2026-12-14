@@ -128,6 +128,8 @@ const char *zc_product(void);
 void zc_device_id(char *out, size_t n);                /* "zumungo_a1b2c3" */
 void zc_wifi_apply_name(void);
 size_t zc_log_copy(char *out, size_t cap);           /* recent log text, oldest first */
+size_t zc_log_prev_copy(char *out, size_t cap);      /* the last lines before the previous restart */
+const char *zc_reset_reason(void);                  /* why the box last started: "crash", "power on", ... */
 bool zc_wifi_ap_on(void);
 
 #ifdef __cplusplus

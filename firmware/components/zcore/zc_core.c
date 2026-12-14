@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdio.h>
 #include "zcore.h"
+#include "esp_system.h"
+#include "esp_attr.h"
 #include "nvs.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -34,8 +36,16 @@ static const zc_platform_t *s_pf;
 
 /* ---------- recent log lines, readable from the settings page (/api/log) for remote diagnosis ---------- */
 #define LOG_RING 12288
+#define LOG_MAGIC 0x5A4C4F47u
+/* The ring sits in PSRAM that a restart does not clear, so after a crash the page can still show
+   the last lines before it (/api/log?prev=1). */
+typedef struct { uint32_t magic; volatile size_t head; char buf[LOG_RING]; } log_ring_t;
+static EXT_RAM_NOINIT_ATTR log_ring_t s_ring;
 static char *s_log;
-static volatile size_t s_log_head;               /* total bytes ever written */
+#define s_log_head (s_ring.head)                 /* total bytes ever written */
+static char *s_prev_log;
+static size_t s_prev_len;
+static const char *s_reset;
 static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
 static vprintf_like_t s_prev_vprintf;
 
@@ -54,6 +64,32 @@ static int log_hook(const char *fmt, va_list ap)
         portEXIT_CRITICAL(&s_log_mux);
     }
     return s_prev_vprintf ? s_prev_vprintf(fmt, ap) : vprintf(fmt, ap);
+}
+
+size_t zc_log_prev_copy(char *out, size_t cap)
+{
+    size_t n = s_prev_len < cap ? s_prev_len : cap;
+    if (s_prev_log && n) memcpy(out, s_prev_log + (s_prev_len - n), n);
+    return n;
+}
+
+const char *zc_reset_reason(void) { return s_reset ? s_reset : "unknown"; }
+
+static const char *reset_name(esp_reset_reason_t r)
+{
+    switch (r) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "power dip (brownout)";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    case ESP_RST_EXT: return "reset pin";
+    case ESP_RST_USB: return "USB";
+    default: return "other";
+    }
 }
 
 size_t zc_log_copy(char *out, size_t cap)
@@ -209,9 +245,22 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product)
 {
     s_pf = platform;
     s_product = product;
-    s_log = heap_caps_malloc(LOG_RING, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_log) s_log = malloc(LOG_RING);
+    s_reset = reset_name(esp_reset_reason());
+    if (s_ring.magic == LOG_MAGIC && s_ring.head && esp_reset_reason() != ESP_RST_POWERON) {
+        size_t n = s_ring.head < LOG_RING ? s_ring.head : LOG_RING;
+        if (n > 8192) n = 8192;                     /* the last lines before the restart */
+        s_prev_log = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_prev_log) {
+            size_t start = s_ring.head - n;
+            for (size_t i = 0; i < n; i++) s_prev_log[i] = s_ring.buf[(start + i) % LOG_RING];
+            s_prev_len = n;
+        }
+    }
+    s_ring.magic = LOG_MAGIC;
+    s_ring.head = 0;
+    s_log = s_ring.buf;
     s_prev_vprintf = esp_log_set_vprintf(log_hook);
+    ESP_LOGW(TAG, "started after %s", s_reset);
     s_lock = xSemaphoreCreateMutex();
     load();
     if (s_pf && s_pf->apply_settings) s_pf->apply_settings(&s_cfg);

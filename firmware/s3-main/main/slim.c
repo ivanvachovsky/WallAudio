@@ -26,6 +26,8 @@
 #include "lwip/netdb.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_attr.h"
 #include "freertos/semphr.h"
 
 static const char *TAG = "slim";
@@ -394,7 +396,7 @@ static bool flac_feed(esp_audio_simple_dec_handle_t dec, uint8_t *d, size_t n, b
 
 static void stream_task(void *arg)
 {
-    static uint8_t buf[8192];
+    static EXT_RAM_BSS_ATTR uint8_t buf[8192];
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         uint32_t gen = s_s.gen;
@@ -667,7 +669,7 @@ static void ctl_task(void *arg)
         reconnect = true;
         zc_notify();
 
-        uint8_t hdr[2]; static uint8_t body[4096];
+        uint8_t hdr[2]; static EXT_RAM_BSS_ATTR uint8_t body[4096];
         int64_t last_rx = esp_timer_get_time(), last_t = 0;
         for (;;) {
             fd_set rf; FD_ZERO(&rf); FD_SET(fd, &rf);
@@ -734,7 +736,8 @@ esp_err_t slim_init(uint32_t out_rate)
     s_tx = xSemaphoreCreateMutex();
     rs_init();
     audio_add_source(render);
-    xTaskCreatePinnedToCore(stream_task, "slim_rx", 6144, NULL, 8, &s_stream_task, 0);
-    xTaskCreatePinnedToCore(ctl_task, "slim", 6144, NULL, 7, &s_ctl_task, 0);
+    /* stacks in PSRAM (neither task writes flash): internal RAM is kept for Wi-Fi, TLS and DMA */
+    xTaskCreatePinnedToCoreWithCaps(stream_task, "slim_rx", 6144, NULL, 8, &s_stream_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    xTaskCreatePinnedToCoreWithCaps(ctl_task, "slim", 6144, NULL, 7, &s_ctl_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return ESP_OK;
 }
