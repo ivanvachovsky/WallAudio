@@ -1,7 +1,6 @@
 {
   "name": "Zumungo Streamer-Amp",
   "version": "0.2.1",
-  "home_assistant_domain": "mqtt",
   "new_install_prompt_erase": true,
   "builds": [
     { "chipFamily": "ESP32-S3", "parts": [ { "path": "firmware/zumungo-streamer-s3.bin", "offset": 0 } ] },
