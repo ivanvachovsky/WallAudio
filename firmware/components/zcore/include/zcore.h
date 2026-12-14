@@ -1,0 +1,117 @@
+/*
+ * zcore — the network side of the Streamer-Amp, shared by the box firmware (ESP32-S3) and the
+ * Wi-Fi test build (any ESP32): settings, Wi-Fi setup and roaming, mDNS, the settings web page,
+ * firmware upload, MQTT with Home Assistant discovery, and internet radio streaming.
+ * The hardware is reached only through the zc_platform_t hooks, so the same code runs on a box
+ * or on a bare dev board with simulated values.
+ */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ZC_EQ_BANDS   10          /* 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz */
+#define ZC_PRESETS    6           /* internet radio presets per room */
+#define ZC_EQ_CUSTOM  6           /* preset index meaning "custom" */
+
+typedef enum { ZC_LIGHT_NORMAL = 0, ZC_LIGHT_PULSE_BAR, ZC_LIGHT_PULSE_CENTRE, ZC_LIGHT_PULSE_GLOW } zc_light_t;
+
+typedef struct {
+    char     room[32];            /* "Kitchen" -> shown as "Zumungo Kitchen" */
+    char     wifi_ssid[33];
+    char     wifi_pass[65];
+    uint8_t  eq_preset;           /* 0 Flat, 1 Warm, 2 Clear, 3 Vocal, 4 Dynamic, 5 FSLV, 6 custom */
+    int8_t   eq[ZC_EQ_BANDS];     /* dB, -12..+12 */
+    uint8_t  volume;              /* last volume, % */
+    uint8_t  max_volume;          /* speaker protection ceiling, % */
+    uint8_t  light_style;         /* zc_light_t */
+    uint8_t  led_max;             /* light brightness ceiling, % */
+    bool     presence_flash;      /* radar setup aid */
+    uint16_t presence_clear_s;    /* room "empty" after this many seconds */
+    uint32_t audio_rate;          /* 48000 or 96000 */
+    struct { char name[32]; char url[192]; } radio[ZC_PRESETS];
+    char     mqtt_uri[96];        /* mqtt://192.168.1.10:1883 ; empty = no home server */
+    char     mqtt_user[33];
+    char     mqtt_pass[65];
+} zc_settings_t;
+
+extern const char *const zc_eq_names[ZC_EQ_CUSTOM + 1];
+extern const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS];
+extern const uint16_t zc_eq_freqs[ZC_EQ_BANDS];
+
+/* What the box is doing, filled in by the platform for the web page and Home Assistant. */
+typedef struct {
+    int   volume;                 /* % */
+    bool  muted, room_on;
+    const char *source;           /* "idle", "bluetooth", "radio", "spotify", "airplay", "server" */
+    char  title[96], artist[64];
+    bool  has_power;  float supply_v, current_a, amp_temp_c; const char *amp_state;
+    bool  has_sensors; float lux, temp_c, rh; bool presence;
+    bool  bt_connected, bt_pairing; char bt_peer[48];
+    bool  mic_on;
+} zc_state_t;
+
+typedef enum { ZC_CODEC_UNKNOWN = 0, ZC_CODEC_MP3, ZC_CODEC_AAC } zc_codec_t;
+
+typedef struct {
+    void (*get_state)(zc_state_t *s);
+    void (*set_volume)(int pct);
+    void (*set_mute)(bool mute);
+    void (*set_room_on)(bool on);
+    void (*apply_settings)(const zc_settings_t *s);      /* name, EQ, ceiling, lights, rate */
+    void (*bt_pair)(void);
+    /* Radio audio: compressed bytes as they arrive; may block for flow control. */
+    void (*radio_start)(zc_codec_t codec, uint32_t kbps);
+    void (*radio_audio)(const uint8_t *data, size_t len);
+    void (*radio_stop)(void);
+} zc_platform_t;
+
+typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;
+
+/* Starts everything. Call once, after NVS is initialised. */
+esp_err_t zc_start(const zc_platform_t *platform, const char *product);
+
+/* Settings: a copy out, and a full write back (saved to flash and applied). */
+void      zc_settings_get(zc_settings_t *out);
+esp_err_t zc_settings_set(const zc_settings_t *in);
+void      zc_full_name(char *out, size_t n);           /* "Zumungo Kitchen" */
+
+/* Something on the box changed: Home Assistant and the page are updated shortly. */
+void      zc_notify(void);
+
+zc_wifi_t zc_wifi_state(void);
+int       zc_wifi_rssi(void);
+void      zc_wifi_ip(char *out, size_t n);
+
+/* Internet radio */
+esp_err_t zc_radio_play_preset(int idx);               /* 0..5 */
+esp_err_t zc_radio_play_url(const char *url);
+void      zc_radio_stop(void);
+typedef struct {
+    bool playing; int preset; char station[64]; char title[96]; char url[192];
+    zc_codec_t codec; uint32_t kbps_nominal; float kbps_measured; uint32_t reconnects;
+    char error[64];
+} zc_radio_status_t;
+void      zc_radio_status(zc_radio_status_t *out);
+
+/* internal (between zcore files) */
+void zc_wifi_start(void);
+void zc_web_start(void);
+void zc_mqtt_start(void);
+void zc_mqtt_restart(void);
+void zc_mqtt_reannounce(void);
+void zc_radio_init(void);
+const zc_platform_t *zc_platform(void);
+const char *zc_product(void);
+void zc_device_id(char *out, size_t n);                /* "zumungo_a1b2c3" */
+void zc_wifi_apply_name(void);
+bool zc_wifi_ap_on(void);
+
+#ifdef __cplusplus
+}
+#endif

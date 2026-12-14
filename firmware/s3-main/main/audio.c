@@ -1,0 +1,132 @@
+/*
+ * Audio core for bring-up. I2S1 runs full duplex as clock master: TX -> PCM5102A, RX <- Bluetooth ESP32
+ * (an I2S slave on the same BCK/WS, so its samples arrive already at our rate). The clocks run all the
+ * time, even when nothing plays, because the Bluetooth chip depends on them.
+ * Frame: Philips I2S, stereo, 32-bit slots (24-bit DAC data MSB-aligned). Block: 5 ms.
+ */
+#include <math.h>
+#include <string.h>
+#include "zamp.h"
+#include "board.h"
+#include "driver/i2s_std.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+
+static const char *TAG = "audio";
+static i2s_chan_handle_t s_tx, s_rx;
+static uint32_t s_rate;
+static volatile int s_vol_pct = 25;
+static volatile bool s_mute;
+static volatile bool s_bt_on;
+static volatile float s_tone_hz, s_tone_amp;
+static volatile float s_out_peak, s_bt_peak;
+
+#define BLOCK_MS 5
+
+static float vol_to_gain(int pct, bool mute)
+{
+    if (mute || pct <= 0) return 0.0f;
+    if (pct > 100) pct = 100;
+    float db = 60.0f * (pct / 100.0f - 1.0f);     /* 100 % = 0 dB, 50 % = -30 dB, 1 % ~ -59 dB */
+    return powf(10.0f, db / 20.0f);
+}
+
+static void audio_task(void *arg)
+{
+    const size_t frames = s_rate * BLOCK_MS / 1000;
+    int32_t *rx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    int32_t *tx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0;
+    int pk_blocks = 0;
+    for (;;) {
+        size_t got = 0;
+        if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
+            memset(rx, 0, frames * 2 * sizeof(int32_t));
+        }
+        const float target = vol_to_gain(s_vol_pct, s_mute);
+        const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
+        const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
+        const bool bt = s_bt_on;
+        for (size_t i = 0; i < frames; i++) {
+            float l = 0, r = 0;
+            if (bt) {
+                l = rx[2 * i] / 2147483648.0f;
+                r = rx[2 * i + 1] / 2147483648.0f;
+                float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r);
+                if (a > bt_pk) bt_pk = a;
+            }
+            if (tone_amp > 0) {
+                float s = tone_amp * sinf(phase);
+                phase += dphi;
+                if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
+                l += s; r += s;
+            }
+            gain += step;
+            l *= gain; r *= gain;
+            if (l > 0.999f) l = 0.999f; else if (l < -0.999f) l = -0.999f;
+            if (r > 0.999f) r = 0.999f; else if (r < -0.999f) r = -0.999f;
+            float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r);
+            if (a > out_pk) out_pk = a;
+            tx[2 * i] = (int32_t)(l * 2147483648.0f);
+            tx[2 * i + 1] = (int32_t)(r * 2147483648.0f);
+        }
+        gain = target;
+        size_t wr;
+        i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
+        if (++pk_blocks >= 100 / BLOCK_MS) {
+            s_out_peak = out_pk; s_bt_peak = bt_pk;
+            out_pk = bt_pk = 0; pk_blocks = 0;
+        }
+    }
+}
+
+esp_err_t audio_init(uint32_t rate)
+{
+    s_rate = rate;
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 6;
+    cc.dma_frame_num = rate * BLOCK_MS / 1000;
+    cc.auto_clear_after_cb = true;                  /* underrun = silence, never a repeated buffer */
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&cc, &s_tx, &s_rx), TAG, "channel");
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,                 /* PCM5102A makes its own clock from BCK */
+            .bclk = PIN_I2S_BCK,
+            .ws = PIN_I2S_WS,
+            .dout = PIN_I2S_DOUT,
+            .din = PIN_I2S_DIN_BT,
+        },
+    };
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_tx, &sc), TAG, "tx std");
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_rx, &sc), TAG, "rx std");
+    ESP_RETURN_ON_ERROR(i2s_channel_enable(s_tx), TAG, "tx en");
+    ESP_RETURN_ON_ERROR(i2s_channel_enable(s_rx), TAG, "rx en");
+    xTaskCreatePinnedToCore(audio_task, "audio", 4096, NULL, 22, NULL, 1);
+    ESP_LOGI(TAG, "I2S1 running at %lu Hz, 32-bit stereo", (unsigned long)rate);
+    return ESP_OK;
+}
+
+uint32_t audio_rate(void) { return s_rate; }
+static volatile int s_max_pct = 100;
+void audio_set_max_volume(int pct) { s_max_pct = pct < 10 ? 10 : pct > 100 ? 100 : pct; if (s_vol_pct > s_max_pct) s_vol_pct = s_max_pct; }
+void audio_set_volume(int pct) { s_vol_pct = pct < 0 ? 0 : pct > s_max_pct ? s_max_pct : pct; }
+int  audio_get_volume(void) { return s_vol_pct; }
+void audio_set_mute(bool m) { s_mute = m; }
+bool audio_get_mute(void) { return s_mute; }
+void audio_bt_enable(bool on) { s_bt_on = on; }
+
+void audio_tone(float hz, float dbfs)
+{
+    if (hz <= 0) { s_tone_amp = 0; return; }
+    s_tone_hz = hz;
+    s_tone_amp = powf(10.0f, dbfs / 20.0f);
+}
+
+static float to_db(float a) { return a > 1e-6f ? 20.0f * log10f(a) : -120.0f; }
+float audio_out_peak_dbfs(void) { return to_db(s_out_peak); }
+float audio_bt_in_peak_dbfs(void) { return to_db(s_bt_peak); }

@@ -1,0 +1,104 @@
+/* Module interfaces of the S3 bring-up firmware (stage 1). */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "esp_err.h"
+
+#define FW_VERSION "0.1.0-bringup"
+
+/* power.c — supply, input current, amplifier temperature */
+typedef struct {
+    float pvdd_v;        /* box input after the fuse */
+    float current_a;     /* input current */
+    float power_w;
+    float amp_temp_c;    /* NTC next to the TPA3255; NAN if open/shorted */
+} power_reading_t;
+esp_err_t power_init(void);
+void      power_read(power_reading_t *out);
+bool      power_supply_ok(const power_reading_t *r);      /* 22 .. 51.5 V */
+
+/* amp.c — TPA3255 + PCM5102A mute/enable, fault supervision */
+typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY } amp_state_t;
+esp_err_t   amp_init(void);
+void        amp_request(bool on);        /* user wish; supervisor decides when it is safe */
+amp_state_t amp_state(void);
+const char *amp_state_name(amp_state_t s);
+uint32_t    amp_fault_count(void);
+bool        amp_otw_active(void);
+
+/* audio.c — I2S1 full duplex: DAC out, Bluetooth in; tone generator; volume */
+esp_err_t audio_init(uint32_t rate);
+uint32_t  audio_rate(void);
+void      audio_set_volume(int pct);     /* 0..100, smooth ramp, capped by the room maximum */
+void      audio_set_max_volume(int pct); /* speaker-protection ceiling */
+int       audio_get_volume(void);
+void      audio_set_mute(bool mute);
+bool      audio_get_mute(void);
+void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
+void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
+float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
+float     audio_bt_in_peak_dbfs(void);
+
+/* leds.c — 28 WS2812B */
+esp_err_t leds_init(void);
+void      leds_set(int idx, uint8_t r, uint8_t g, uint8_t b);
+void      leds_fill(uint8_t r, uint8_t g, uint8_t b);
+void      leds_show(void);
+void      leds_set_brightness(uint8_t pct);   /* global cap, 0..100 */
+void      leds_bar(int pct, uint8_t r, uint8_t g, uint8_t b);   /* light line as a level bar */
+void      leds_test(void);                    /* walks every LED R, G, B, white */
+
+/* keys.c — VOL+ / VOL- */
+typedef enum { KEY_UP_TAP, KEY_DN_TAP, KEY_UP_HOLD, KEY_DN_HOLD, KEY_BOTH_TAP, KEY_BOTH_HOLD, KEY_UP_REPEAT, KEY_DN_REPEAT } key_event_t;
+typedef void (*key_cb_t)(key_event_t ev);
+esp_err_t keys_init(key_cb_t cb);
+bool      keys_both_held_at_boot(uint32_t ms);
+
+/* sensors.c — VEML6030, SHT40, LD2410B */
+typedef struct {
+    bool  lux_ok;   float lux;
+    bool  sht_ok;   float temp_c, rh;
+    bool  radar_ok;             /* frames arriving */
+    bool  presence;             /* from the radar frame */
+    uint8_t target;             /* 0 none, 1 moving, 2 still, 3 both */
+    uint16_t move_cm, still_cm, detect_cm;
+    bool  radar_pin;            /* RADAR_OUT level */
+    uint32_t radar_frames, radar_bad;
+} sensors_t;
+esp_err_t sensors_init(void);
+void      sensors_get(sensors_t *out);
+void      sensors_i2c_scan(void);
+
+/* mic.c — PDM microphones, level meter */
+esp_err_t mic_power(bool on);
+bool      mic_is_on(void);
+esp_err_t mic_measure(uint32_t ms, float *l_dbfs, float *r_dbfs);
+
+/* btlink.c — Bluetooth ESP32: link, state, flashing */
+typedef struct {
+    bool     alive;             /* HELLO seen in the last 15 s */
+    char     version[33];
+    uint8_t  state;             /* zl_state_t */
+    char     peer[64];
+    bool     streaming;
+    uint32_t src_rate;
+    uint8_t  phone_vol;
+    char     title[64], artist[64];
+    uint32_t frames_bad;
+    uint32_t underruns, overruns; int32_t ppm; uint16_t fill_pct;
+} bt_status_t;
+typedef void (*bt_event_cb_t)(void);
+esp_err_t   btlink_init(const char *name, uint32_t rate, bt_event_cb_t on_change);
+void        btlink_get(bt_status_t *out);
+void        btlink_pair(uint16_t seconds);
+void        btlink_cmd(uint8_t cmd);
+void        btlink_set_volume(uint8_t v127);
+esp_err_t   btlink_flash(void);            /* write the embedded image to the Bluetooth chip */
+const char *btlink_embedded_version(void);
+void        btlink_reset(void);
+void        btlink_set_name(const char *name);   /* "Zumungo Kitchen" */
+
+/* net.c — Wi-Fi, settings page, home server, radio (zcore) */
+void        net_start(void);
+uint32_t    net_audio_rate(void);
+void        net_volume_changed(void);         /* remember the volume a few seconds after the last change */

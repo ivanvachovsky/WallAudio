@@ -1,0 +1,7 @@
+build/
+sdkconfig
+sdkconfig.old
+out/
+bt-receiver/test/rs_test
+build-devkit/
+wifi-test/build/

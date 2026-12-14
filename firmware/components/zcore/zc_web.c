@@ -1,0 +1,412 @@
+/*
+ * The settings web page and its JSON API (port 80).
+ *   GET  /                 the page (also answers phones' captive-portal checks while in setup)
+ *   GET  /api/state        what the box is doing
+ *   GET  /api/settings     saved settings (passwords are never sent back, only whether one is set)
+ *   POST /api/settings     change any settings (JSON, partial)
+ *   POST /api/control      {"volume":40} {"mute":true} {"room_on":false} {"bt_pair":true}
+ *   POST /api/radio        {"preset":2} | {"url":"http://..."} | {"stop":true}
+ *   GET  /api/scan         nearby Wi-Fi networks
+ *   POST /api/wifi         {"ssid":"..","pass":".."}: saves and restarts onto that network
+ *   POST /api/update       raw firmware .bin: written to the spare slot, then restart
+ *   POST /api/reboot
+ */
+#include <string.h>
+#include <stdlib.h>
+#include "zcore.h"
+#include "esp_http_server.h"
+#include "esp_wifi.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "cJSON.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "web";
+extern const char index_html_start[] asm("_binary_index_html_start");
+extern const char index_html_end[]   asm("_binary_index_html_end");
+
+static esp_err_t send_json(httpd_req_t *r, cJSON *j)
+{
+    char *s = cJSON_PrintUnformatted(j);
+    cJSON_Delete(j);
+    if (!s) return httpd_resp_send_500(r);
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_sendstr(r, s);
+    free(s);
+    return e;
+}
+
+static esp_err_t send_ok(httpd_req_t *r) { httpd_resp_set_type(r, "application/json"); return httpd_resp_sendstr(r, "{\"ok\":true}"); }
+
+static esp_err_t send_err(httpd_req_t *r, const char *status, const char *msg)
+{
+    httpd_resp_set_status(r, status);
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "error", msg);
+    return send_json(r, j);
+}
+
+static cJSON *read_json(httpd_req_t *r)
+{
+    if (r->content_len <= 0 || r->content_len > 8192) return NULL;
+    char *b = malloc(r->content_len + 1);
+    if (!b) return NULL;
+    int got = 0;
+    while (got < r->content_len) {
+        int n = httpd_req_recv(r, b + got, r->content_len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { free(b); return NULL; }
+        got += n;
+    }
+    b[got] = 0;
+    cJSON *j = cJSON_Parse(b);
+    free(b);
+    return j;
+}
+
+static void delayed_restart(void *arg) { esp_restart(); }
+static void restart_soon(void)
+{
+    static esp_timer_handle_t t;
+    esp_timer_create_args_t a = { .callback = delayed_restart, .name = "restart" };
+    if (!t) esp_timer_create(&a, &t);
+    esp_timer_start_once(t, 1500 * 1000);
+}
+
+/* ---------- page ---------- */
+static esp_err_t h_index(httpd_req_t *r)
+{
+    httpd_resp_set_type(r, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
+    return httpd_resp_send(r, index_html_start, index_html_end - index_html_start - 1);   /* drop the embed's trailing NUL */
+}
+
+/* Anything unknown goes to the page: this is what makes phones pop the setup page up. */
+static esp_err_t h_404(httpd_req_t *r, httpd_err_code_t err)
+{
+    if (!zc_wifi_ap_on()) return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "Not found");
+    httpd_resp_set_status(r, "302 Found");
+    httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
+    return httpd_resp_send(r, NULL, 0);
+}
+
+/* ---------- state ---------- */
+static esp_err_t h_state(httpd_req_t *r)
+{
+    zc_state_t st = {0};
+    st.source = "idle"; st.amp_state = "";
+    const zc_platform_t *pf = zc_platform();
+    if (pf && pf->get_state) pf->get_state(&st);
+    zc_radio_status_t *rs = malloc(sizeof(*rs));
+    if (!rs) return httpd_resp_send_500(r);
+    zc_radio_status(rs);
+    char name[48], ip[16], id[24];
+    zc_full_name(name, sizeof(name));
+    zc_wifi_ip(ip, sizeof(ip));
+    zc_device_id(id, sizeof(id));
+
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "name", name);
+    cJSON_AddStringToObject(j, "id", id);
+    cJSON_AddStringToObject(j, "product", zc_product());
+    cJSON_AddStringToObject(j, "firmware", esp_app_get_description()->version);
+    cJSON_AddNumberToObject(j, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(j, "heap_free", esp_get_free_heap_size());
+    cJSON *w = cJSON_AddObjectToObject(j, "wifi");
+    static const char *ws[] = { "setup", "connecting", "connected" };
+    cJSON_AddStringToObject(w, "state", ws[zc_wifi_state()]);
+    cJSON_AddStringToObject(w, "ip", ip);
+    cJSON_AddNumberToObject(w, "rssi", zc_wifi_rssi());
+    wifi_ap_record_t ap;
+    if (zc_wifi_state() == ZC_WIFI_CONNECTED && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        cJSON_AddStringToObject(w, "ssid", (char *)ap.ssid);
+        char b[18]; snprintf(b, sizeof(b), "%02x:%02x:%02x:%02x:%02x:%02x", ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+        cJSON_AddStringToObject(w, "ap", b);
+        cJSON_AddNumberToObject(w, "channel", ap.primary);
+    }
+    cJSON_AddNumberToObject(j, "volume", st.volume);
+    cJSON_AddBoolToObject(j, "muted", st.muted);
+    cJSON_AddBoolToObject(j, "room_on", st.room_on);
+    cJSON_AddStringToObject(j, "source", st.source ? st.source : "idle");
+    cJSON_AddStringToObject(j, "title", rs->playing && rs->title[0] ? rs->title : st.title);
+    cJSON_AddStringToObject(j, "artist", rs->playing ? rs->station : st.artist);
+    if (st.has_power) {
+        cJSON *p = cJSON_AddObjectToObject(j, "power");
+        cJSON_AddNumberToObject(p, "supply_v", st.supply_v);
+        cJSON_AddNumberToObject(p, "current_a", st.current_a);
+        cJSON_AddNumberToObject(p, "amp_temp_c", st.amp_temp_c);
+        cJSON_AddStringToObject(p, "amp", st.amp_state ? st.amp_state : "");
+    }
+    if (st.has_sensors) {
+        cJSON *s = cJSON_AddObjectToObject(j, "sensors");
+        cJSON_AddNumberToObject(s, "lux", st.lux);
+        cJSON_AddNumberToObject(s, "temp_c", st.temp_c);
+        cJSON_AddNumberToObject(s, "rh", st.rh);
+        cJSON_AddBoolToObject(s, "presence", st.presence);
+    }
+    cJSON *b = cJSON_AddObjectToObject(j, "bluetooth");
+    cJSON_AddBoolToObject(b, "connected", st.bt_connected);
+    cJSON_AddBoolToObject(b, "pairing", st.bt_pairing);
+    cJSON_AddStringToObject(b, "phone", st.bt_peer);
+    cJSON_AddBoolToObject(j, "mic_on", st.mic_on);
+    cJSON *ra = cJSON_AddObjectToObject(j, "radio");
+    cJSON_AddBoolToObject(ra, "playing", rs->playing);
+    cJSON_AddNumberToObject(ra, "preset", rs->preset);
+    cJSON_AddStringToObject(ra, "station", rs->station);
+    cJSON_AddStringToObject(ra, "title", rs->title);
+    cJSON_AddStringToObject(ra, "codec", rs->codec == ZC_CODEC_MP3 ? "MP3" : rs->codec == ZC_CODEC_AAC ? "AAC" : "");
+    cJSON_AddNumberToObject(ra, "kbps", rs->kbps_nominal);
+    cJSON_AddNumberToObject(ra, "kbps_measured", (int)(rs->kbps_measured + 0.5f));
+    cJSON_AddNumberToObject(ra, "reconnects", rs->reconnects);
+    cJSON_AddStringToObject(ra, "error", rs->error);
+    free(rs);
+    return send_json(r, j);
+}
+
+/* ---------- settings ---------- */
+static esp_err_t h_settings_get(httpd_req_t *r)
+{
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) return httpd_resp_send_500(r);
+    zc_settings_get(c);
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "room", c->room);
+    cJSON_AddStringToObject(j, "wifi_ssid", c->wifi_ssid);
+    cJSON_AddNumberToObject(j, "eq_preset", c->eq_preset);
+    cJSON *eq = cJSON_AddArrayToObject(j, "eq");
+    for (int i = 0; i < ZC_EQ_BANDS; i++) cJSON_AddItemToArray(eq, cJSON_CreateNumber(c->eq[i]));
+    cJSON *names = cJSON_AddArrayToObject(j, "eq_names");
+    for (int i = 0; i <= ZC_EQ_CUSTOM; i++) cJSON_AddItemToArray(names, cJSON_CreateString(zc_eq_names[i]));
+    cJSON *pre = cJSON_AddArrayToObject(j, "eq_presets");
+    for (int p = 0; p < ZC_EQ_CUSTOM; p++) {
+        cJSON *row = cJSON_CreateArray();
+        for (int i = 0; i < ZC_EQ_BANDS; i++) cJSON_AddItemToArray(row, cJSON_CreateNumber(zc_eq_presets[p][i]));
+        cJSON_AddItemToArray(pre, row);
+    }
+    cJSON *fr = cJSON_AddArrayToObject(j, "eq_freqs");
+    for (int i = 0; i < ZC_EQ_BANDS; i++) cJSON_AddItemToArray(fr, cJSON_CreateNumber(zc_eq_freqs[i]));
+    cJSON_AddNumberToObject(j, "max_volume", c->max_volume);
+    cJSON_AddNumberToObject(j, "light_style", c->light_style);
+    cJSON_AddNumberToObject(j, "led_max", c->led_max);
+    cJSON_AddBoolToObject(j, "presence_flash", c->presence_flash);
+    cJSON_AddNumberToObject(j, "presence_clear_s", c->presence_clear_s);
+    cJSON_AddNumberToObject(j, "audio_rate", c->audio_rate);
+    cJSON *ra = cJSON_AddArrayToObject(j, "radio");
+    for (int i = 0; i < ZC_PRESETS; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "name", c->radio[i].name);
+        cJSON_AddStringToObject(o, "url", c->radio[i].url);
+        cJSON_AddItemToArray(ra, o);
+    }
+    cJSON_AddStringToObject(j, "mqtt_uri", c->mqtt_uri);
+    cJSON_AddStringToObject(j, "mqtt_user", c->mqtt_user);
+    cJSON_AddBoolToObject(j, "mqtt_pass_set", c->mqtt_pass[0] != 0);
+    free(c);
+    return send_json(r, j);
+}
+
+static void take_str(cJSON *j, const char *k, char *dst, size_t n)
+{
+    cJSON *v = cJSON_GetObjectItem(j, k);
+    if (cJSON_IsString(v)) strlcpy(dst, v->valuestring, n);
+}
+static void take_num(cJSON *j, const char *k, double lo, double hi, void *dst, int size)
+{
+    cJSON *v = cJSON_GetObjectItem(j, k);
+    if (!cJSON_IsNumber(v)) return;
+    double d = v->valuedouble < lo ? lo : v->valuedouble > hi ? hi : v->valuedouble;
+    if (size == 1) *(uint8_t *)dst = (uint8_t)d;
+    else if (size == 2) *(uint16_t *)dst = (uint16_t)d;
+    else *(uint32_t *)dst = (uint32_t)d;
+}
+
+static esp_err_t h_settings_post(httpd_req_t *r)
+{
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad JSON");
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) { cJSON_Delete(j); return httpd_resp_send_500(r); }
+    zc_settings_get(c);
+    take_str(j, "room", c->room, sizeof(c->room));
+    take_num(j, "eq_preset", 0, ZC_EQ_CUSTOM, &c->eq_preset, 1);
+    cJSON *eq = cJSON_GetObjectItem(j, "eq");
+    if (cJSON_IsArray(eq) && cJSON_GetArraySize(eq) == ZC_EQ_BANDS) {
+        for (int i = 0; i < ZC_EQ_BANDS; i++) {
+            double v = cJSON_GetArrayItem(eq, i)->valuedouble;
+            c->eq[i] = (int8_t)(v > 12 ? 12 : v < -12 ? -12 : v);
+        }
+        if (!cJSON_GetObjectItem(j, "eq_preset")) c->eq_preset = ZC_EQ_CUSTOM;
+    }
+    take_num(j, "max_volume", 10, 100, &c->max_volume, 1);
+    take_num(j, "light_style", 0, ZC_LIGHT_PULSE_GLOW, &c->light_style, 1);
+    take_num(j, "led_max", 0, 100, &c->led_max, 1);
+    take_num(j, "presence_clear_s", 5, 3600, &c->presence_clear_s, 2);
+    cJSON *pf = cJSON_GetObjectItem(j, "presence_flash");
+    if (cJSON_IsBool(pf)) c->presence_flash = cJSON_IsTrue(pf);
+    cJSON *ar = cJSON_GetObjectItem(j, "audio_rate");
+    if (cJSON_IsNumber(ar)) c->audio_rate = ar->valueint == 96000 ? 96000 : 48000;
+    cJSON *ra = cJSON_GetObjectItem(j, "radio");
+    if (cJSON_IsArray(ra)) {
+        for (int i = 0; i < ZC_PRESETS && i < cJSON_GetArraySize(ra); i++) {
+            cJSON *o = cJSON_GetArrayItem(ra, i);
+            take_str(o, "name", c->radio[i].name, sizeof(c->radio[i].name));
+            take_str(o, "url", c->radio[i].url, sizeof(c->radio[i].url));
+        }
+    }
+    take_str(j, "mqtt_uri", c->mqtt_uri, sizeof(c->mqtt_uri));
+    take_str(j, "mqtt_user", c->mqtt_user, sizeof(c->mqtt_user));
+    take_str(j, "mqtt_pass", c->mqtt_pass, sizeof(c->mqtt_pass));   /* only sent when changed */
+    cJSON_Delete(j);
+    esp_err_t e = zc_settings_set(c);
+    free(c);
+    return e == ESP_OK ? send_ok(r) : send_err(r, "500 Internal Server Error", "could not save");
+}
+
+/* ---------- control ---------- */
+static esp_err_t h_control(httpd_req_t *r)
+{
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad JSON");
+    const zc_platform_t *pf = zc_platform();
+    cJSON *v;
+    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "volume")) && pf->set_volume) pf->set_volume(v->valueint);
+    if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "mute")) && pf->set_mute) pf->set_mute(cJSON_IsTrue(v));
+    if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "room_on")) && pf->set_room_on) pf->set_room_on(cJSON_IsTrue(v));
+    if (cJSON_IsTrue(cJSON_GetObjectItem(j, "bt_pair")) && pf->bt_pair) pf->bt_pair();
+    cJSON_Delete(j);
+    zc_notify();
+    return send_ok(r);
+}
+
+static esp_err_t h_radio(httpd_req_t *r)
+{
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad JSON");
+    esp_err_t e = ESP_OK;
+    cJSON *v;
+    if (cJSON_IsTrue(cJSON_GetObjectItem(j, "stop"))) zc_radio_stop();
+    else if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "preset"))) e = zc_radio_play_preset(v->valueint);
+    else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "url"))) e = zc_radio_play_url(v->valuestring);
+    cJSON_Delete(j);
+    return e == ESP_OK ? send_ok(r) : send_err(r, "400 Bad Request", "that preset is empty");
+}
+
+/* ---------- Wi-Fi ---------- */
+static esp_err_t h_scan(httpd_req_t *r)
+{
+    wifi_scan_config_t sc = { .show_hidden = false };
+    esp_err_t e = ESP_FAIL;
+    for (int i = 0; i < 3 && e != ESP_OK; i++) {            /* a connect attempt may be busy: retry */
+        e = esp_wifi_scan_start(&sc, true);
+        if (e != ESP_OK) vTaskDelay(pdMS_TO_TICKS(700));
+    }
+    if (e != ESP_OK) return send_err(r, "503 Service Unavailable", "busy, try again");
+    uint16_t n = 30;
+    wifi_ap_record_t *aps = calloc(n, sizeof(*aps));
+    if (!aps) return httpd_resp_send_500(r);
+    esp_wifi_scan_get_ap_records(&n, aps);
+    cJSON *arr = cJSON_CreateArray();
+    for (int i = 0; i < n; i++) {
+        if (!aps[i].ssid[0]) continue;
+        bool dup = false;                                     /* one line per network name (strongest first) */
+        for (int k = 0; k < i; k++) if (!strcmp((char *)aps[k].ssid, (char *)aps[i].ssid)) { dup = true; break; }
+        if (dup) continue;
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "ssid", (char *)aps[i].ssid);
+        cJSON_AddNumberToObject(o, "rssi", aps[i].rssi);
+        cJSON_AddBoolToObject(o, "secure", aps[i].authmode != WIFI_AUTH_OPEN);
+        cJSON_AddItemToArray(arr, o);
+    }
+    free(aps);
+    return send_json(r, arr);
+}
+
+static esp_err_t h_wifi(httpd_req_t *r)
+{
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad JSON");
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) { cJSON_Delete(j); return httpd_resp_send_500(r); }
+    zc_settings_get(c);
+    take_str(j, "ssid", c->wifi_ssid, sizeof(c->wifi_ssid));
+    take_str(j, "pass", c->wifi_pass, sizeof(c->wifi_pass));
+    take_str(j, "room", c->room, sizeof(c->room));
+    cJSON_Delete(j);
+    bool ok = c->wifi_ssid[0] != 0;
+    if (ok) zc_settings_set(c);
+    free(c);
+    if (!ok) return send_err(r, "400 Bad Request", "network name missing");
+    ESP_LOGI(TAG, "new Wi-Fi saved: restarting to join it");
+    send_ok(r);
+    restart_soon();
+    return ESP_OK;
+}
+
+/* ---------- firmware upload ---------- */
+static esp_err_t h_update(httpd_req_t *r)
+{
+    const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
+    if (!slot) return send_err(r, "500 Internal Server Error", "no update slot");
+    if (r->content_len <= 0 || r->content_len > slot->size) return send_err(r, "400 Bad Request", "file too large for the slot");
+    zc_radio_stop();
+    esp_ota_handle_t h;
+    if (esp_ota_begin(slot, r->content_len, &h) != ESP_OK) return send_err(r, "500 Internal Server Error", "could not start");
+    char *buf = malloc(4096);
+    if (!buf) { esp_ota_abort(h); return httpd_resp_send_500(r); }
+    int left = r->content_len;
+    bool first = true;
+    ESP_LOGW(TAG, "receiving firmware, %d bytes", left);
+    while (left > 0) {
+        int n = httpd_req_recv(r, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { free(buf); esp_ota_abort(h); return ESP_FAIL; }
+        if (first) {                                          /* refuse a file built for another chip */
+            first = false;
+            if ((uint8_t)buf[0] != 0xE9) { free(buf); esp_ota_abort(h); return send_err(r, "400 Bad Request", "not a firmware file"); }
+        }
+        if (esp_ota_write(h, buf, n) != ESP_OK) { free(buf); esp_ota_abort(h); return send_err(r, "500 Internal Server Error", "write failed"); }
+        left -= n;
+    }
+    free(buf);
+    esp_err_t e = esp_ota_end(h);                             /* checks the image and its chip type */
+    if (e != ESP_OK) return send_err(r, "400 Bad Request", e == ESP_ERR_OTA_VALIDATE_FAILED ? "file is not valid for this box" : "check failed");
+    if (esp_ota_set_boot_partition(slot) != ESP_OK) return send_err(r, "500 Internal Server Error", "could not switch slot");
+    ESP_LOGW(TAG, "firmware written: restarting");
+    send_ok(r);
+    restart_soon();
+    return ESP_OK;
+}
+
+static esp_err_t h_reboot(httpd_req_t *r) { send_ok(r); restart_soon(); return ESP_OK; }
+
+void zc_web_start(void)
+{
+    httpd_handle_t srv = NULL;
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = 16;
+    cfg.stack_size = 8192;
+    cfg.lru_purge_enable = true;
+    cfg.max_open_sockets = 7;
+    cfg.recv_wait_timeout = 15;
+    if (httpd_start(&srv, &cfg) != ESP_OK) { ESP_LOGE(TAG, "web server did not start"); return; }
+    const httpd_uri_t uris[] = {
+        { "/", HTTP_GET, h_index, NULL },
+        { "/api/state", HTTP_GET, h_state, NULL },
+        { "/api/settings", HTTP_GET, h_settings_get, NULL },
+        { "/api/settings", HTTP_POST, h_settings_post, NULL },
+        { "/api/control", HTTP_POST, h_control, NULL },
+        { "/api/radio", HTTP_POST, h_radio, NULL },
+        { "/api/scan", HTTP_GET, h_scan, NULL },
+        { "/api/wifi", HTTP_POST, h_wifi, NULL },
+        { "/api/update", HTTP_POST, h_update, NULL },
+        { "/api/reboot", HTTP_POST, h_reboot, NULL },
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
+    httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);
+    ESP_LOGI(TAG, "settings page on port 80");
+}

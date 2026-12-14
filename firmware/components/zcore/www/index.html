@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101214">
+<title>Zumungo</title>
+<style>
+:root{--bg:#101214;--card:#1a1d21;--line:#2a2e34;--text:#e9ecef;--dim:#9aa3ad;--acc:#4ea3ff;--ok:#4cc38a;--warn:#f2b33d;--bad:#ef5b5b;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px 14px 60px}
+header{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 14px}
+header h1{font-size:22px;margin:0;font-weight:650}
+.pill{font-size:13px;padding:4px 10px;border-radius:99px;background:var(--card);color:var(--dim);border:1px solid var(--line)}
+.pill.ok{color:var(--ok)} .pill.warn{color:var(--warn)}
+section{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+section h2{font-size:15px;margin:0 0 12px;color:var(--dim);font-weight:600;letter-spacing:.02em;text-transform:uppercase}
+.row{display:flex;align-items:center;gap:10px;margin:10px 0}
+.row>label{flex:0 0 120px;color:var(--dim);font-size:14px}
+.row>.grow{flex:1}
+input[type=text],input[type=password],input[type=url],select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:16px}
+input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
+button{background:#262b31;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 14px;font-size:15px;cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#04111f;font-weight:600}
+button.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
+button:disabled{opacity:.5}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.now{font-size:18px;font-weight:600;min-height:25px}
+.sub{color:var(--dim);font-size:14px;min-height:20px}
+.big{font-size:34px;font-weight:700;min-width:64px;text-align:right}
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.presets button{text-align:left;min-height:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.presets button small{display:block;color:var(--dim);font-size:12px}
+.presets button.on small{color:#0b2a4a}
+.eq{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;height:190px;margin-top:10px}
+.eq div{display:flex;flex-direction:column;align-items:center;justify-content:space-between}
+.eq input{writing-mode:vertical-lr;direction:rtl;width:28px;height:140px}
+.eq span{font-size:11px;color:var(--dim)}
+.eq b{font-size:12px;font-weight:500}
+.list{max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.list div{padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+.list div:last-child{border-bottom:0}
+.list div:hover{background:#20252b}
+.list small{color:var(--dim)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
+.kv span:nth-child(odd){color:var(--dim)}
+.msg{font-size:14px;margin-top:8px;min-height:18px}
+.msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+.hide{display:none!important}
+details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
+.setup h1{font-size:24px} .setup p{color:var(--dim)}
+</style>
+</head>
+<body>
+<main>
+
+<!-- ============ first-time setup (shown on the hotspot) ============ -->
+<div id="setup" class="setup hide">
+  <header><h1>Set up your Zumungo</h1></header>
+  <section>
+    <h2>1 · Room</h2>
+    <p>The room name is how the box shows up on phones, for example "Zumungo Kitchen".</p>
+    <input type="text" id="s_room" maxlength="31" placeholder="Kitchen">
+  </section>
+  <section>
+    <h2>2 · Wi-Fi</h2>
+    <div class="row"><button id="s_scan">Find networks</button><span class="sub" id="s_scanmsg"></span></div>
+    <div class="list" id="s_nets"></div>
+    <div class="row"><label>Network</label><div class="grow"><input type="text" id="s_ssid" maxlength="32"></div></div>
+    <div class="row"><label>Password</label><div class="grow"><input type="password" id="s_pass" maxlength="64"></div></div>
+    <button class="primary" id="s_join">Join</button>
+    <div class="msg" id="s_msg"></div>
+  </section>
+</div>
+
+<!-- ============ normal page ============ -->
+<div id="app" class="hide">
+<header><h1 id="name">Zumungo</h1><span class="pill" id="wifipill">…</span></header>
+
+<section>
+  <h2>Now playing</h2>
+  <div class="now" id="title">Nothing playing</div>
+  <div class="sub" id="artist"></div>
+  <div class="row"><div class="grow"><input type="range" id="vol" min="0" max="100"></div><div class="big" id="volv">0</div></div>
+  <div class="btns">
+    <button id="mute">Mute</button>
+    <button id="room">Room on</button>
+    <button id="stop" class="hide">Stop radio</button>
+  </div>
+</section>
+
+<section>
+  <h2>Radio</h2>
+  <div class="presets" id="presets"></div>
+  <div class="msg" id="r_msg"></div>
+  <details id="r_edit"><summary>Find stations and change presets</summary>
+    <div class="row"><div class="grow"><input type="text" id="r_q" placeholder="Station name, city or style"></div><button id="r_find">Find</button></div>
+    <div class="list" id="r_res"></div>
+    <p class="sub">Tap a station to listen, then "Save to preset".</p>
+    <div class="row"><label>Save to preset</label><div class="grow"><select id="r_slot"></select></div><button id="r_save" disabled>Save</button></div>
+    <div class="row"><label>Or a stream address</label><div class="grow"><input type="url" id="r_url" placeholder="http://…"></div><button id="r_try">Play</button></div>
+  </details>
+</section>
+
+<section>
+  <h2>Sound</h2>
+  <div class="btns" id="eqp"></div>
+  <div class="eq" id="eq"></div>
+  <div class="row"><label>Maximum volume</label><div class="grow"><input type="range" id="maxvol" min="10" max="100"></div><div id="maxvolv" style="min-width:44px;text-align:right"></div></div>
+</section>
+
+<section>
+  <h2>Bluetooth</h2>
+  <div class="sub" id="bt">…</div>
+  <div class="btns" style="margin-top:10px"><button id="pair">Pair a new phone (2 min)</button></div>
+</section>
+
+<section>
+  <h2>Lights</h2>
+  <div class="row"><label>Style</label><div class="grow"><select id="light">
+    <option value="0">Normal</option><option value="1">Music pulse: level bar</option>
+    <option value="2">Music pulse: centre</option><option value="3">Music pulse: soft glow</option></select></div></div>
+  <div class="row"><label>Brightest</label><div class="grow"><input type="range" id="ledmax" min="0" max="100"></div><div id="ledmaxv" style="min-width:44px;text-align:right"></div></div>
+  <div class="row"><label>Presence flash</label><div class="grow"><select id="pflash"><option value="0">Off</option><option value="1">On (setup aid)</option></select></div></div>
+  <div class="row"><label>Room empty after</label><div class="grow"><select id="pclear">
+    <option>10</option><option>30</option><option>60</option><option>120</option><option>300</option><option>600</option></select></div><span class="sub">s</span></div>
+</section>
+
+<section id="sensors" class="hide">
+  <h2>Room</h2>
+  <div class="kv" id="sens"></div>
+</section>
+
+<section>
+  <h2>Home server</h2>
+  <p class="sub">Optional. Home Assistant (with its MQTT broker) or Zumungo. Leave empty to use the box on its own.</p>
+  <div class="row"><label>MQTT address</label><div class="grow"><input type="text" id="mq_uri" placeholder="192.168.1.10:1883"></div></div>
+  <div class="row"><label>User</label><div class="grow"><input type="text" id="mq_user" autocomplete="off"></div></div>
+  <div class="row"><label>Password</label><div class="grow"><input type="password" id="mq_pass" autocomplete="new-password"></div></div>
+  <button id="mq_save">Save</button><div class="msg" id="mq_msg"></div>
+</section>
+
+<section>
+  <h2>Box</h2>
+  <div class="row"><label>Room name</label><div class="grow"><input type="text" id="roomname" maxlength="31"></div><button id="roomsave">Save</button></div>
+  <div class="row"><label>Audio</label><div class="grow"><select id="rate"><option value="48000">24-bit / 48 kHz</option><option value="96000">24-bit / 96 kHz</option></select></div></div>
+  <details><summary>Wi-Fi network</summary>
+    <div class="row"><button id="scan">Find networks</button><span class="sub" id="scanmsg"></span></div>
+    <div class="list" id="nets"></div>
+    <div class="row"><label>Network</label><div class="grow"><input type="text" id="ssid" maxlength="32"></div></div>
+    <div class="row"><label>Password</label><div class="grow"><input type="password" id="pass" maxlength="64"></div></div>
+    <button id="join">Join this network</button><div class="msg" id="w_msg"></div>
+  </details>
+  <details><summary>Firmware update</summary>
+    <p class="sub">Choose the .bin file and press Update. The box restarts; if the new version fails it goes back to the old one by itself.</p>
+    <div class="row"><input type="file" id="fw" accept=".bin"><button id="upd">Update</button></div>
+    <div class="msg" id="u_msg"></div>
+  </details>
+  <details><summary>Details</summary><div class="kv" id="info" style="margin-top:10px"></div>
+    <div class="btns" style="margin-top:12px"><button id="reboot">Restart the box</button></div></details>
+</section>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let S={}, C={}, busy=0, picked=null;
+const api=async(p,body)=>{const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const r=await fetch(p,o);let j={};try{j=await r.json()}catch(e){} if(!r.ok)throw new Error(j.error||('error '+r.status));return j};
+const msg=(id,t,ok)=>{const e=$(id);e.textContent=t;e.className='msg '+(ok===undefined?'':ok?'ok':'bad')};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtHz=f=>f>=1000?(f/1000)+'k':f;
+function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
+
+async function loadSettings(){C=await api('/api/settings');drawSettings()}
+async function loadState(){try{S=await api('/api/state');drawState()}catch(e){$('wifipill').textContent='offline';$('wifipill').className='pill warn'}}
+
+function drawState(){
+  if(S.wifi.state==='setup'&&!$('app').dataset.forced){$('setup').classList.remove('hide');$('app').classList.add('hide');
+    if(!window._scanned){window._scanned=1;scan('s_nets','s_scanmsg','s_ssid')}return}
+  $('setup').classList.add('hide');$('app').classList.remove('hide');
+  $('name').textContent=S.name;
+  const w=S.wifi;$('wifipill').textContent=w.state==='connected'?('Wi-Fi '+w.rssi+' dBm'):w.state;$('wifipill').className='pill '+(w.state==='connected'?'ok':'warn');
+  const r=S.radio, title=S.title||(r.playing?r.station:'')||'Nothing playing';
+  $('title').textContent=title;
+  $('artist').textContent=r.playing?((r.title?r.station:'')+(r.codec?' · '+r.codec+' '+(r.kbps||r.kbps_measured)+' kbps':'')+(r.error?' · '+r.error:'')):(S.source!=='idle'?S.source+(S.artist?' · '+S.artist:''):'');
+  if(!busy){$('vol').value=S.volume;$('volv').textContent=S.volume}
+  $('mute').classList.toggle('on',S.muted);$('mute').textContent=S.muted?'Muted':'Mute';
+  $('room').classList.toggle('on',S.room_on);$('room').textContent=S.room_on?'Room on':'Room off';
+  $('stop').classList.toggle('hide',!r.playing);
+  document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',r.playing&&r.preset===i));
+  if(r.error&&!r.playing)msg('r_msg',r.error,false);
+  const b=S.bluetooth;$('bt').textContent=b.pairing?'Pairing: look for "'+S.name+'" in your phone\'s Bluetooth list':b.connected?('Connected: '+(b.phone||'phone')):'No phone connected';
+  if(S.sensors){$('sensors').classList.remove('hide');const s=S.sensors;
+    $('sens').innerHTML=`<span>Someone here</span><span>${s.presence?'Yes':'No'}</span><span>Temperature</span><span>${s.temp_c.toFixed(1)} °C</span><span>Humidity</span><span>${Math.round(s.rh)} %</span><span>Light</span><span>${Math.round(s.lux)} lx</span>`}
+  const up=S.uptime_s, ups=up>86400?Math.floor(up/86400)+' d':up>3600?Math.floor(up/3600)+' h':Math.floor(up/60)+' min';
+  let info=`<span>Firmware</span><span>${esc(S.firmware)}</span><span>Product</span><span>${esc(S.product)}</span><span>Address</span><span>${esc(w.ip)}</span><span>Wi-Fi</span><span>${esc(w.ssid||'-')} · ch ${w.channel||'-'} · ${esc(w.ap||'')}</span><span>Running for</span><span>${ups}</span><span>Free memory</span><span>${Math.round(S.heap_free/1024)} kB</span>`;
+  if(S.power)info+=`<span>Supply</span><span>${S.power.supply_v.toFixed(1)} V · ${S.power.current_a.toFixed(2)} A</span><span>Amplifier</span><span>${esc(S.power.amp)} · ${Math.round(S.power.amp_temp_c)} °C</span>`;
+  $('info').innerHTML=info;
+}
+
+function drawSettings(){
+  $('roomname').value=C.room;$('s_room').value=C.room==='Streamer'?'':C.room;
+  $('maxvol').value=C.max_volume;$('maxvolv').textContent=C.max_volume+' %';
+  $('light').value=C.light_style;$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
+  $('pflash').value=C.presence_flash?1:0;
+  const pc=$('pclear');if(![...pc.options].some(o=>+o.value===C.presence_clear_s))pc.add(new Option(C.presence_clear_s,C.presence_clear_s));pc.value=C.presence_clear_s;
+  $('rate').value=C.audio_rate;
+  $('mq_uri').value=C.mqtt_uri.replace(/^mqtt:\/\//,'');$('mq_user').value=C.mqtt_user;$('mq_pass').placeholder=C.mqtt_pass_set?'(saved)':'';
+  const pr=$('presets');pr.innerHTML='';const sl=$('r_slot');sl.innerHTML='';
+  C.radio.forEach((p,i)=>{const b=document.createElement('button');b.innerHTML=`${esc(p.name||(p.url?'Station':'Empty'))}<small>Preset ${i+1}</small>`;
+    b.disabled=!p.url;b.onclick=()=>play({preset:i});pr.appendChild(b);sl.add(new Option(`${i+1}: ${p.name||'empty'}`,i))});
+  const ep=$('eqp');ep.innerHTML='';C.eq_names.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.classList.toggle('on',C.eq_preset===i);
+    b.onclick=()=>{const eq=i<C.eq_presets.length?C.eq_presets[i]:C.eq;save({eq_preset:i});C.eq_preset=i;C.eq=eq.slice();drawSettings()};ep.appendChild(b)});
+  const eq=$('eq');eq.innerHTML='';C.eq.forEach((v,i)=>{const d=document.createElement('div');
+    d.innerHTML=`<b>${v>0?'+':''}${v}</b><input type="range" min="-12" max="12" step="1" value="${v}"><span>${fmtHz(C.eq_freqs[i])}</span>`;
+    const inp=d.querySelector('input');inp.oninput=()=>{C.eq[i]=+inp.value;d.querySelector('b').textContent=(inp.value>0?'+':'')+inp.value;saveEq()};eq.appendChild(d)});
+}
+const saveEq=debounce(()=>{save({eq:C.eq});C.eq_preset=6;document.querySelectorAll('#eqp button').forEach((b,i)=>b.classList.toggle('on',i===6))},300);
+async function save(o){try{await api('/api/settings',o)}catch(e){alert('Not saved: '+e.message)}}
+async function play(o){msg('r_msg','Connecting…');try{await api('/api/radio',o);setTimeout(()=>{loadState();msg('r_msg','')},2500)}catch(e){msg('r_msg',e.message,false)}}
+const sendVol=debounce(v=>api('/api/control',{volume:+v}).finally(()=>busy=0),120);
+
+$('vol').oninput=e=>{busy=1;$('volv').textContent=e.target.value;sendVol(e.target.value)};
+$('mute').onclick=()=>api('/api/control',{mute:!S.muted}).then(loadState);
+$('room').onclick=()=>api('/api/control',{room_on:!S.room_on}).then(loadState);
+$('stop').onclick=()=>api('/api/radio',{stop:true}).then(loadState);
+$('pair').onclick=()=>api('/api/control',{bt_pair:true}).then(loadState);
+$('maxvol').oninput=e=>{$('maxvolv').textContent=e.target.value+' %'};$('maxvol').onchange=e=>save({max_volume:+e.target.value});
+$('light').onchange=e=>save({light_style:+e.target.value});
+$('ledmax').oninput=e=>{$('ledmaxv').textContent=e.target.value+' %'};$('ledmax').onchange=e=>save({led_max:+e.target.value});
+$('pflash').onchange=e=>save({presence_flash:e.target.value==='1'});
+$('pclear').onchange=e=>save({presence_clear_s:+e.target.value});
+$('rate').onchange=e=>save({audio_rate:+e.target.value});
+$('roomsave').onclick=async()=>{const v=$('roomname').value.trim();if(!v)return;await save({room:v});loadState()};
+$('mq_save').onclick=async()=>{const u=$('mq_uri').value.trim(),o={mqtt_uri:u?(u.includes('://')?u:'mqtt://'+u):'',mqtt_user:$('mq_user').value.trim()};
+  if($('mq_pass').value)o.mqtt_pass=$('mq_pass').value;try{await api('/api/settings',o);msg('mq_msg','Saved. The box connects within a few seconds.',true);$('mq_pass').value='';loadSettings()}catch(e){msg('mq_msg',e.message,false)}};
+$('reboot').onclick=()=>{if(confirm('Restart the box?'))api('/api/reboot',{})};
+
+// ---- Wi-Fi (both the setup page and the normal page use these) ----
+async function scan(listId,msgId,ssidId){msg(msgId,'Looking…');$(listId).innerHTML='';
+  try{const n=await api('/api/scan');msg(msgId,n.length?'':'No networks found');
+    n.forEach(x=>{const d=document.createElement('div');const bars=x.rssi>-55?'▮▮▮▮':x.rssi>-67?'▮▮▮▯':x.rssi>-78?'▮▮▯▯':'▮▯▯▯';
+      d.innerHTML=`<span>${esc(x.ssid)}${x.secure?' 🔒':''}</span><small>${bars}</small>`;d.onclick=()=>{$(ssidId).value=x.ssid;(ssidId==='s_ssid'?$('s_pass'):$('pass')).focus()};$(listId).appendChild(d)})}
+  catch(e){msg(msgId,e.message)}}
+async function join(ssid,pass,room,msgId){if(!ssid){msg(msgId,'Pick a network',false);return}
+  try{await api('/api/wifi',room?{ssid,pass,room}:{ssid,pass});
+    msg(msgId,'Saved. The box restarts and joins "'+ssid+'". Reconnect your phone to your home Wi-Fi, then open http://zumungo-'+(room||C.room).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.local (or find the box\'s address in your router).',true)}
+  catch(e){msg(msgId,e.message,false)}}
+$('s_scan').onclick=()=>scan('s_nets','s_scanmsg','s_ssid');
+$('s_join').onclick=()=>join($('s_ssid').value.trim(),$('s_pass').value,$('s_room').value.trim()||'Streamer','s_msg');
+$('scan').onclick=()=>scan('nets','scanmsg','ssid');
+$('join').onclick=()=>{if(confirm('Move the box to "'+$('ssid').value+'"? If the password is wrong, the box opens its setup hotspot again after 5 minutes.'))join($('ssid').value.trim(),$('pass').value,null,'w_msg')};
+
+// ---- station finder (radio-browser.info, a free public directory) ----
+$('r_find').onclick=async()=>{const q=$('r_q').value.trim();if(!q)return;$('r_res').innerHTML='<div>Searching…</div>';
+  try{const r=await fetch('https://all.api.radio-browser.info/json/stations/search?limit=40&hidebroken=true&order=clickcount&reverse=true&name='+encodeURIComponent(q));
+    const st=(await r.json()).filter(s=>/mp3|aac/i.test(s.codec)&&!/m3u8/i.test(s.url_resolved));
+    $('r_res').innerHTML='';if(!st.length)$('r_res').innerHTML='<div>No MP3 or AAC stations found</div>';
+    st.slice(0,25).forEach(s=>{const d=document.createElement('div');d.innerHTML=`<span>${esc(s.name.trim())}<br><small>${esc([s.country,s.tags.split(',').slice(0,3).join(', ')].filter(Boolean).join(' · '))}</small></span><small>${esc(s.codec)} ${s.bitrate||''}</small>`;
+      d.onclick=()=>{picked={name:s.name.trim().slice(0,31),url:s.url_resolved};$('r_save').disabled=false;play({url:s.url_resolved})};$('r_res').appendChild(d)})}
+  catch(e){$('r_res').innerHTML='<div>Search needs the internet on this phone</div>'}};
+$('r_try').onclick=()=>{const u=$('r_url').value.trim();if(!u)return;picked={name:'Station',url:u};$('r_save').disabled=false;play({url:u})};
+$('r_save').onclick=async()=>{if(!picked)return;if(picked.url.length>191){alert('This station address is too long to save as a preset');return}const i=+$('r_slot').value;const radio=C.radio.map(p=>({name:p.name,url:p.url}));
+  const name=prompt('Name for preset '+(i+1),picked.name);if(name===null)return;radio[i]={name:name.slice(0,31),url:picked.url};
+  await save({radio});await loadSettings();msg('r_msg','Saved to preset '+(i+1),true)};
+
+loadSettings().then(loadState);
+setInterval(()=>{if(!document.hidden)loadState()},2000);
+</script>
+</body>
+</html>

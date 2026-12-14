@@ -1,0 +1,8 @@
+menu "Zumungo Bluetooth receiver"
+    config ZAMP_BT_DEVKIT
+        bool "Dev-board test build (readable USB console, no S3)"
+        default n
+        help
+            For testing on a plain ESP32 dev board: plain-text log and commands on UART0 at 115200,
+            music is measured and dropped instead of sent over I2S.
+endmenu

@@ -1,0 +1,175 @@
+/* zcore: settings storage and start-up */
+#include <string.h>
+#include <stdio.h>
+#include "zcore.h"
+#include "nvs.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "esp_ota_ops.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+static const char *TAG = "zcore";
+#define SETTINGS_KEY  "cfg"
+#define SETTINGS_VER  1
+
+const char *const zc_eq_names[ZC_EQ_CUSTOM + 1] = { "Flat", "Warm", "Clear", "Vocal", "Dynamic", "FSLV", "Custom" };
+const uint16_t zc_eq_freqs[ZC_EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS] = {
+    {  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 },   /* Flat */
+    {  3,  3,  2,  1,  0,  0, -1, -1, -2, -2 },   /* Warm */
+    { -1, -1,  0,  0,  0,  1,  2,  3,  3,  2 },   /* Clear */
+    { -2, -2, -1,  1,  3,  3,  2,  1,  0, -1 },   /* Vocal */
+    {  4,  3,  1,  0, -1, -1,  0,  1,  3,  4 },   /* Dynamic */
+    {  4,  6,  6,  4,  1,  0,  0,  1,  3,  4 },   /* FSLV: fuller sound at low volume */
+};
+
+static zc_settings_t s_cfg;
+static SemaphoreHandle_t s_lock;
+static const zc_platform_t *s_pf;
+static const char *s_product;
+
+typedef struct { uint32_t ver; zc_settings_t s; } stored_t;
+
+static void defaults(zc_settings_t *c)
+{
+    memset(c, 0, sizeof(*c));
+    strcpy(c->room, "Streamer");
+    c->eq_preset = 0;
+    c->volume = 30;
+    c->max_volume = 100;
+    c->light_style = ZC_LIGHT_NORMAL;
+    c->led_max = 60;
+    c->presence_clear_s = 30;
+    c->audio_rate = 48000;
+    /* radio presets start empty: stations are found and saved from the settings page */
+}
+
+static void sanitize(zc_settings_t *c)
+{
+    c->room[sizeof(c->room) - 1] = 0;
+    c->wifi_ssid[sizeof(c->wifi_ssid) - 1] = 0;
+    c->wifi_pass[sizeof(c->wifi_pass) - 1] = 0;
+    if (c->eq_preset > ZC_EQ_CUSTOM) c->eq_preset = 0;
+    if (c->eq_preset < ZC_EQ_CUSTOM) memcpy(c->eq, zc_eq_presets[c->eq_preset], ZC_EQ_BANDS);
+    for (int i = 0; i < ZC_EQ_BANDS; i++) { if (c->eq[i] > 12) c->eq[i] = 12; if (c->eq[i] < -12) c->eq[i] = -12; }
+    if (c->max_volume < 10 || c->max_volume > 100) c->max_volume = 100;
+    if (c->volume > c->max_volume) c->volume = c->max_volume;
+    if (c->light_style > ZC_LIGHT_PULSE_GLOW) c->light_style = ZC_LIGHT_NORMAL;
+    if (c->led_max > 100) c->led_max = 100;
+    if (c->presence_clear_s < 5 || c->presence_clear_s > 3600) c->presence_clear_s = 30;
+    if (c->audio_rate != 96000) c->audio_rate = 48000;
+    for (int i = 0; i < ZC_PRESETS; i++) {
+        c->radio[i].name[sizeof(c->radio[i].name) - 1] = 0;
+        c->radio[i].url[sizeof(c->radio[i].url) - 1] = 0;
+    }
+    c->mqtt_uri[sizeof(c->mqtt_uri) - 1] = 0;
+    c->mqtt_user[sizeof(c->mqtt_user) - 1] = 0;
+    c->mqtt_pass[sizeof(c->mqtt_pass) - 1] = 0;
+    if (!c->room[0]) strcpy(c->room, "Streamer");
+}
+
+static void load(void)
+{
+    nvs_handle_t h;
+    static stored_t st;
+    size_t sz = sizeof(st);
+    defaults(&s_cfg);
+    if (nvs_open("zcore", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, SETTINGS_KEY, &st, &sz) == ESP_OK && sz == sizeof(st) && st.ver == SETTINGS_VER) {
+            s_cfg = st.s;
+            ESP_LOGI(TAG, "settings loaded, room \"%s\"", s_cfg.room);
+        } else {
+            ESP_LOGW(TAG, "no saved settings: defaults");
+        }
+        nvs_close(h);
+    }
+    sanitize(&s_cfg);
+}
+
+static esp_err_t save(const zc_settings_t *c)
+{
+    nvs_handle_t h;
+    static stored_t st;
+    st.ver = SETTINGS_VER; st.s = *c;
+    esp_err_t e = nvs_open("zcore", NVS_READWRITE, &h);
+    if (e != ESP_OK) return e;
+    e = nvs_set_blob(h, SETTINGS_KEY, &st, sizeof(st));
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    return e;
+}
+
+void zc_settings_get(zc_settings_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_cfg;
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t zc_settings_set(const zc_settings_t *in)
+{
+    static zc_settings_t old;          /* static: settings are ~1.4 kB, keep them off task stacks */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    old = s_cfg;
+    s_cfg = *in;
+    sanitize(&s_cfg);
+    esp_err_t e = save(&s_cfg);
+    zc_settings_t now = s_cfg;
+    xSemaphoreGive(s_lock);
+    if (e != ESP_OK) ESP_LOGE(TAG, "saving settings failed: %s", esp_err_to_name(e));
+    if (s_pf && s_pf->apply_settings) s_pf->apply_settings(&now);
+    if (strcmp(old.room, now.room)) zc_wifi_apply_name();
+    if (strcmp(old.mqtt_uri, now.mqtt_uri) || strcmp(old.mqtt_user, now.mqtt_user) ||
+        strcmp(old.mqtt_pass, now.mqtt_pass) || strcmp(old.room, now.room)) zc_mqtt_restart();
+    else if (memcmp(old.radio, now.radio, sizeof(old.radio))) zc_mqtt_reannounce();   /* radio list in Home Assistant */
+    zc_notify();
+    return e;
+}
+
+void zc_full_name(char *out, size_t n)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(out, n, "Zumungo %s", s_cfg.room);
+    xSemaphoreGive(s_lock);
+}
+
+void zc_device_id(char *out, size_t n)
+{
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(out, n, "zumungo_%02x%02x%02x", mac[3], mac[4], mac[5]);
+}
+
+const zc_platform_t *zc_platform(void) { return s_pf; }
+const char *zc_product(void) { return s_product; }
+
+/* A new firmware is trusted once it has run 60 s; a crash before that rolls back to the old one. */
+static void mark_valid_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(60000));
+    esp_ota_img_states_t st;
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGI(TAG, "new firmware confirmed");
+    }
+    vTaskDelete(NULL);
+}
+
+esp_err_t zc_start(const zc_platform_t *platform, const char *product)
+{
+    s_pf = platform;
+    s_product = product;
+    s_lock = xSemaphoreCreateMutex();
+    load();
+    if (s_pf && s_pf->apply_settings) s_pf->apply_settings(&s_cfg);
+    zc_wifi_start();
+    zc_web_start();
+    zc_radio_init();
+    zc_mqtt_start();
+    xTaskCreate(mark_valid_task, "zc_valid", 2560, NULL, 1, NULL);
+    return ESP_OK;
+}
