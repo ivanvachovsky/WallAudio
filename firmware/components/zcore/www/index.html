@@ -30,6 +30,9 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .now{font-size:18px;font-weight:600;min-height:25px}
 .sub{color:var(--dim);font-size:14px;min-height:20px}
 .performer{font-size:16px;min-height:22px}
+.np{display:flex;gap:14px;align-items:center}.nptext{flex:1;min-width:0}
+.cover{flex:0 0 96px;height:96px;border-radius:10px;background:#0d0f11;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--dim)}
+.cover img{width:100%;height:100%;object-fit:cover}
 .big{font-size:34px;font-weight:700;min-width:64px;text-align:right}
 .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .presets button{text-align:left;min-height:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -82,9 +85,15 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
 
 <section>
   <h2>Now playing</h2>
-  <div class="now" id="title">Nothing playing</div>
-  <div class="performer" id="performer"></div>
-  <div class="sub" id="artist"></div>
+  <div class="np">
+    <div class="cover hide" id="cover"><img id="coverimg" alt="" class="hide" onerror="this.classList.add('hide');document.getElementById('coverph').classList.remove('hide')"><svg id="coverph" viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="8" width="18" height="12" rx="2"/><circle cx="8.5" cy="14" r="2.5"/><path d="M14 12h4M14 15h4M7 8l9-4"/></svg></div>
+    <div class="nptext">
+      <div class="now" id="title">Nothing playing</div>
+      <div class="performer" id="performer"></div>
+      <div class="sub" id="album"></div>
+      <div class="sub" id="artist"></div>
+    </div>
+  </div>
   <div class="row"><div class="grow"><input type="range" id="vol" min="0" max="100"></div><div class="big" id="volv">0</div></div>
   <div class="btns">
     <button id="mute">Mute</button>
@@ -188,6 +197,11 @@ function drawState(){
   const r=S.radio;
   $('title').textContent=S.song||(r.playing?r.station:'')||'Nothing playing';
   $('performer').textContent=S.artist||'';
+  $('album').textContent=S.album||'';
+  const playing=r.playing||S.source!=='idle';
+  $('cover').classList.toggle('hide',!playing);
+  if(S.art){ if($('coverimg').getAttribute('src')!==S.art) $('coverimg').src=S.art; $('coverimg').classList.remove('hide'); $('coverph').classList.add('hide'); }
+  else { $('coverimg').removeAttribute('src'); $('coverimg').classList.add('hide'); $('coverph').classList.remove('hide'); }
   const src=r.playing?[r.station||'Internet radio',r.codec?(r.codec+' '+(r.kbps||r.kbps_measured)+' kbps'):'',r.error].filter(Boolean).join(' · '):(S.source!=='idle'?S.source:'');
   $('artist').textContent=src;
   if(!busy){$('vol').value=S.volume;$('volv').textContent=S.volume}

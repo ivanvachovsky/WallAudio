@@ -102,6 +102,7 @@ typedef struct {
     bool playing; int preset; char station[64];
     char title[96];               /* the whole ICY line, e.g. "Rick James - Give It To Me, Baby" */
     char song[96], artist[64];    /* split from it when it has the usual "Artist - Song" form */
+    char album[64], art[200];     /* looked up in Apple's music catalogue; empty if no confident match */
     char url[192];
     zc_codec_t codec; uint32_t kbps_nominal; float kbps_measured; uint32_t reconnects;
     char error[64];

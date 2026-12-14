@@ -16,12 +16,14 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
+#include "cJSON.h"
 
 static const char *TAG = "radio";
 
 typedef struct { int preset; char url[192]; bool stop; } cmd_t;
 
 static QueueHandle_t s_q;
+static QueueHandle_t s_art_q;                    /* "Artist - Song" lines waiting for a cover lookup */
 static SemaphoreHandle_t s_lock;
 static zc_radio_status_t s_st;
 static volatile bool s_stop_req;
@@ -121,7 +123,105 @@ static void parse_meta(const char *m)
         strlcpy(s_st.song, song, sizeof(s_st.song));
         strlcpy(s_st.artist, artist, sizeof(s_st.artist));
         changed = true; });
-    if (changed) { ESP_LOGI(TAG, "now: %s", title); zc_notify(); }
+    if (changed) {
+        ESP_LOGI(TAG, "now: %s", title);
+        WITH_ST(s_st.album[0] = 0; s_st.art[0] = 0);
+        char q[96]; strlcpy(q, title, sizeof(q));
+        if (s_art_q) { xQueueReset(s_art_q); xQueueSend(s_art_q, q, 0); }   /* only the newest song matters */
+        zc_notify();
+    }
+}
+
+/* ---------- album covers: Apple's public catalogue search (no account or key needed) ---------- */
+static void url_encode(const char *in, char *out, size_t n)
+{
+    static const char *hex = "0123456789ABCDEF";
+    size_t k = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && k + 4 < n; p++) {
+        if (isalnum(*p) || *p == '-' || *p == '_' || *p == '.') out[k++] = *p;
+        else if (*p == ' ') out[k++] = '+';
+        else { out[k++] = '%'; out[k++] = hex[*p >> 4]; out[k++] = hex[*p & 15]; }
+    }
+    out[k] = 0;
+}
+
+/* lower-case letters and digits only, so "Give It to Me Baby" matches "Give It To Me, Baby" */
+static void squash(const char *in, char *out, size_t n)
+{
+    size_t k = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && k + 1 < n; p++)
+        if (isalnum(*p)) out[k++] = tolower(*p);
+    out[k] = 0;
+}
+
+static bool lookup_cover(const char *artist, const char *song, char *album, size_t an, char *art, size_t artn)
+{
+    char term[200], q[160];
+    snprintf(q, sizeof(q), "%s %s", artist, song);
+    url_encode(q, term, sizeof(term));
+    char url[300];
+    snprintf(url, sizeof(url), "https://itunes.apple.com/search?media=music&entity=song&limit=5&term=%s", term);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 8000, .crt_bundle_attach = esp_crt_bundle_attach,
+                                     .user_agent = "Zumungo-Streamer/1.0", .buffer_size = 2048 };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return false;
+    bool ok = false;
+    char *body = NULL;
+    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200) {
+        const int cap = 24 * 1024;
+        body = malloc(cap + 1);
+        int got = 0, n;
+        while (body && got < cap && (n = esp_http_client_read(c, body + got, cap - got)) > 0) got += n;
+        if (body) body[got] = 0;
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (!body) return false;
+    cJSON *j = cJSON_Parse(body);
+    free(body);
+    cJSON *res = j ? cJSON_GetObjectItem(j, "results") : NULL;
+    char wa[48], wt[48], ra[48], rt[48];
+    squash(artist, wa, sizeof(wa)); squash(song, wt, sizeof(wt));
+    for (int i = 0; res && i < cJSON_GetArraySize(res) && !ok; i++) {
+        cJSON *r = cJSON_GetArrayItem(res, i);
+        cJSON *an_ = cJSON_GetObjectItem(r, "artistName"), *tn = cJSON_GetObjectItem(r, "trackName");
+        cJSON *cn = cJSON_GetObjectItem(r, "collectionName"), *aw = cJSON_GetObjectItem(r, "artworkUrl100");
+        if (!cJSON_IsString(an_) || !cJSON_IsString(tn) || !cJSON_IsString(aw)) continue;
+        squash(an_->valuestring, ra, sizeof(ra)); squash(tn->valuestring, rt, sizeof(rt));
+        /* accept only a confident match: same performer, and the song names start alike */
+        size_t pre = strlen(wt) < 8 ? strlen(wt) : 8;
+        bool artist_ok = wa[0] && (strstr(ra, wa) || strstr(wa, ra));
+        bool song_ok = pre && !strncmp(rt, wt, pre);
+        if (!artist_ok || !song_ok) continue;
+        strlcpy(art, aw->valuestring, artn);
+        char *sz = strstr(art, "100x100bb");                 /* ask for a 600 px cover instead of 100 px */
+        if (sz) memcpy(sz, "600x600bb", 9);                  /* same length, replaced in place */
+        strlcpy(album, cJSON_IsString(cn) ? cn->valuestring : "", an);
+        ok = true;
+    }
+    cJSON_Delete(j);
+    return ok;
+}
+
+static void art_task(void *arg)
+{
+    char line[96];
+    for (;;) {
+        if (xQueueReceive(s_art_q, line, portMAX_DELAY) != pdTRUE) continue;
+        char artist[64] = "", song[96] = "";
+        const char *dash = strstr(line, " - ");
+        if (!dash) continue;                                 /* station ads and jingles: no cover */
+        size_t al = dash - line < (int)sizeof(artist) - 1 ? (size_t)(dash - line) : sizeof(artist) - 1;
+        memcpy(artist, line, al); artist[al] = 0;
+        strlcpy(song, dash + 3, sizeof(song));
+        char *paren = strchr(song, '(');                     /* "(Radio Edit)" and similar confuse the search */
+        if (paren && paren > song) { *paren = 0; while (strlen(song) && song[strlen(song) - 1] == ' ') song[strlen(song) - 1] = 0; }
+        char album[64] = "", art[200] = "";
+        if (!lookup_cover(artist, song, album, sizeof(album), art, sizeof(art))) continue;
+        bool still = false;
+        WITH_ST(if (!strcmp(s_st.title, line)) { strlcpy(s_st.album, album, sizeof(s_st.album)); strlcpy(s_st.art, art, sizeof(s_st.art)); still = true; });
+        if (still) { ESP_LOGI(TAG, "cover: %s", album); zc_notify(); }
+    }
 }
 
 /* Opens the station, following redirects and playlists. Returns an open client positioned at the audio. */
@@ -246,7 +346,7 @@ static void radio_task(void *arg)
         while (true) {
             s_stop_req = false;
             if (cmd.stop) {
-                WITH_ST(s_st.playing = false; s_st.preset = -1; s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.station[0] = 0; s_st.error[0] = 0;
+                WITH_ST(s_st.playing = false; s_st.preset = -1; s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.album[0] = 0; s_st.art[0] = 0; s_st.station[0] = 0; s_st.error[0] = 0;
                         s_st.kbps_measured = 0; s_st.codec = ZC_CODEC_UNKNOWN);
                 zc_notify();
                 break;
@@ -259,7 +359,7 @@ static void radio_task(void *arg)
             else strlcpy(url, cmd.url, sizeof(url));
             free(c);
             WITH_ST(s_st.playing = true; s_st.preset = cmd.preset; strlcpy(s_st.station, name, sizeof(s_st.station));
-                    s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.reconnects = 0; s_st.kbps_measured = 0);
+                    s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.album[0] = 0; s_st.art[0] = 0; s_st.reconnects = 0; s_st.kbps_measured = 0);
             int fails = 0;
             while (play_once(url)) {                          /* dropped: try again, slowly backing off */
                 if (++fails > 10) { set_error("station not reachable, stopped"); break; }
@@ -311,4 +411,6 @@ void zc_radio_init(void)
     s_q = xQueueCreate(4, sizeof(cmd_t));
     s_st.preset = -1;
     xTaskCreate(radio_task, "zc_radio", 6144, NULL, 6, NULL);
+    s_art_q = xQueueCreate(1, 96);
+    xTaskCreate(art_task, "zc_art", 6144, NULL, 3, NULL);
 }

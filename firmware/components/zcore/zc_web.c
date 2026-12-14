@@ -137,6 +137,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
     cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
+    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : "");
+    cJSON_AddStringToObject(j, "art", rs->playing ? rs->art : "");
     if (st.has_power) {
         cJSON *p = cJSON_AddObjectToObject(j, "power");
         cJSON_AddNumberToObject(p, "supply_v", st.supply_v);

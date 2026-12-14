@@ -63,7 +63,7 @@ static void announce(const char *component, const char *obj, const char *label, 
     cJSON_AddStringToObject(j, "unique_id", uid);
     cJSON_AddStringToObject(j, "object_id", uid);
     cJSON_AddStringToObject(j, "availability_topic", av);
-    if (strcmp(component, "button")) cJSON_AddStringToObject(j, "state_topic", st);
+    if (strcmp(component, "button") && strcmp(component, "image")) cJSON_AddStringToObject(j, "state_topic", st);
     cJSON_AddItemToObject(j, "device", device_block());
     char *s = cJSON_PrintUnformatted(j);
     cJSON_Delete(j);
@@ -145,6 +145,10 @@ static void announce_all(void)
     sensor("playing", "Song", "{{ value_json.song }}", NULL, NULL);
     sensor("artist", "Performer", "{{ value_json.artist }}", NULL, NULL);
     sensor("station", "Station", "{{ value_json.station }}", NULL, NULL);
+    sensor("album", "Album", "{{ value_json.album }}", NULL, NULL);
+    j = cJSON_CreateObject();
+    { char t[64]; snprintf(t, sizeof(t), "%s/art", s_base); cJSON_AddStringToObject(j, "url_topic", t); }
+    announce("image", "cover", "Album cover", j);
     sensor("source", "Source", "{{ value_json.source }}", NULL, NULL);
     if (st.has_sensors) {
         sensor("temperature", "Temperature", "{{ value_json.temp_c }}", "°C", "temperature");
@@ -187,6 +191,14 @@ static void publish_state(void)
     cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
     cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
+    cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : "");
+    static char last_art[200] = "\x01";                       /* publish the cover address only when it changes */
+    const char *art = rs->playing ? rs->art : "";
+    if (strcmp(last_art, art)) {
+        char t[64]; snprintf(t, sizeof(t), "%s/art", s_base);
+        pub(t, art, true);
+        strlcpy(last_art, art, sizeof(last_art));
+    }
     if (st.has_sensors) {
         cJSON_AddNumberToObject(j, "temp_c", (int)(st.temp_c * 10 + (st.temp_c >= 0 ? 0.5f : -0.5f)) / 10.0);
         cJSON_AddNumberToObject(j, "rh", (int)(st.rh + 0.5f));
