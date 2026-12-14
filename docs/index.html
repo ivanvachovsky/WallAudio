@@ -3,57 +3,350 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Zumungo Streamer-Amp · Install firmware</title>
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<title>Zumungo Streamer-Amp · Install</title>
 <style>
-:root{--bg:#101214;--card:#1a1d21;--line:#2a2e34;--text:#e9ecef;--dim:#9aa3ad;--acc:#4ea3ff}
+:root{--bg:#101214;--card:#1a1d21;--line:#2a2e34;--text:#e9ecef;--dim:#9aa3ad;--acc:#4ea3ff;--ok:#4cc38a;--bad:#ef5b5b;--warn:#f2b33d}
+*{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:620px;margin:0 auto;padding:40px 18px}
-h1{font-size:28px;margin:0 0 6px} .sub{color:var(--dim);margin:0 0 28px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;margin-bottom:18px}
-.card h2{font-size:15px;color:var(--dim);text-transform:uppercase;letter-spacing:.03em;margin:0 0 12px}
-esp-web-install-button button,esp-web-install-button [slot=activate]{font-size:17px}
-.btn{background:var(--acc);color:#04111f;border:0;border-radius:10px;padding:14px 22px;font-size:17px;font-weight:650;cursor:pointer}
-table{width:100%;border-collapse:collapse;font-size:15px} td{padding:8px 0;border-bottom:1px solid var(--line);vertical-align:top}
-td:first-child{color:var(--dim);width:42%;padding-right:12px} tr:last-child td{border-bottom:0}
-.warn{color:#f2b33d}
-ol{padding-left:20px;margin:0} li{margin:6px 0}
-code{background:#0d0f11;padding:2px 6px;border-radius:6px}
+main{max-width:620px;margin:0 auto;padding:36px 18px 60px}
+h1{font-size:28px;margin:0 0 4px}.sub{color:var(--dim);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;margin-bottom:16px}
+.card h2{font-size:14px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:0 0 14px}
+button{font:inherit;border-radius:10px;padding:13px 20px;cursor:pointer;border:1px solid var(--line);background:#262b31;color:var(--text)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#04111f;font-weight:650;font-size:17px}
+button:disabled{opacity:.5;cursor:default}
+input,select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit}
+label{display:block;color:var(--dim);font-size:14px;margin:14px 0 6px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar{height:10px;background:#0d0f11;border-radius:6px;overflow:hidden;margin:14px 0 6px}.bar div{height:100%;width:0;background:var(--acc);transition:width .2s}
+.status{font-size:17px;font-weight:600;min-height:26px}.status.ok{color:var(--ok)}.status.bad{color:var(--bad)}
+.hint{color:var(--dim);font-size:14px;margin:8px 0 0}
+.hide{display:none!important}
+a.big{display:inline-block;background:var(--ok);color:#03150c;font-weight:650;padding:13px 20px;border-radius:10px;text-decoration:none;margin-top:12px}
+pre{background:#0b0c0e;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:10px 0 0;color:#b9c2cc}
+details summary{cursor:pointer;color:var(--dim);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}td{padding:8px 0;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{color:var(--dim);width:42%;padding-right:12px}tr:last-child td{border-bottom:0}
 </style>
 </head>
 <body>
 <main>
 <h1>Zumungo Streamer-Amp</h1>
-<p class="sub">Install or update the firmware straight from this page. Version <b>0.2.1</b>.</p>
+<p class="sub">Install the firmware and set up Wi-Fi, all from this page. Version <b id="ver">…</b></p>
 
-<div class="card">
+<div class="card" id="c_start">
   <h2>Install</h2>
-  <esp-web-install-button manifest="manifest.json">
-    <button slot="activate" class="btn">Connect and install</button>
-    <span slot="unsupported" class="warn">This browser cannot talk to USB devices. Open this page in Chrome or Edge on a computer.</span>
-    <span slot="not-allowed" class="warn">The page must be opened over https.</span>
-  </esp-web-install-button>
-  <p style="color:var(--dim);font-size:14px;margin:14px 0 0">The page detects the chip and picks the right file by itself.</p>
+  <p style="margin:0 0 14px">Plug the board into this computer (on an ESP32-S3 dev board use the USB-C port marked <b>USB</b>), then:</p>
+  <div class="row">
+    <button class="primary" id="b_install">Connect and install</button>
+    <button id="b_wifi">Wi-Fi setup only</button>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:16px"><input type="checkbox" id="erase" style="width:auto"> Erase everything first (forgets Wi-Fi and settings)</label>
+  <p class="hint" id="unsupported" style="color:var(--warn)"></p>
+</div>
+
+<div class="card hide" id="c_progress">
+  <h2>Progress</h2>
+  <div class="status" id="status">…</div>
+  <div class="bar" id="bar"><div></div></div>
+  <p class="hint" id="detail"></p>
+</div>
+
+<div class="card hide" id="c_wifi">
+  <h2>Wi-Fi and room</h2>
+  <label for="room">Room name (shown on phones as "Zumungo &lt;room&gt;")</label>
+  <input id="room" maxlength="31" placeholder="Kitchen">
+  <label for="net">Wi-Fi network</label>
+  <select id="net"><option>Looking for networks…</option></select>
+  <input id="ssid" class="hide" maxlength="32" placeholder="Network name" style="margin-top:8px">
+  <label for="pass">Password</label>
+  <input id="pass" type="password" maxlength="64" autocomplete="off">
+  <div class="row" style="margin-top:18px"><button class="primary" id="b_join">Connect</button><button id="b_rescan">Search again</button></div>
+</div>
+
+<div class="card hide" id="c_done">
+  <h2>Done</h2>
+  <div class="status ok" id="done_msg"></div>
+  <p class="hint" id="done_hint"></p>
+  <a class="big" id="done_link" target="_blank" rel="noopener">Open the settings page</a>
 </div>
 
 <div class="card">
-  <h2>How</h2>
-  <ol>
-    <li>Plug the board into this computer. On an ESP32-S3 dev board use the USB-C port marked <b>USB</b> (not COM / UART).</li>
-    <li>Click <b>Connect and install</b>, pick the board in the list, then <b>Install</b>.</li>
-    <li>When it finishes, choose <b>Connect to Wi-Fi</b>, pick your network and type its password.</li>
-    <li>Click <b>Visit device</b> to open the box's settings page.</li>
-  </ol>
-  <p style="color:var(--dim);font-size:14px;margin:12px 0 0">If the board is not in the list: hold <b>BOOT</b>, tap <b>RST</b>, release <b>BOOT</b>, then click Connect again.</p>
+  <details id="logbox"><summary>Board messages</summary><pre id="log"></pre></details>
 </div>
 
 <div class="card">
   <h2>What gets installed</h2>
   <table>
-    <tr><td>ESP32-S3 (the box, or an N16R8 dev board)</td><td>The full box firmware: Wi-Fi setup, settings page, Home Assistant link, internet radio, Bluetooth link, amplifier, lights, keys and sensors</td></tr>
-    <tr><td>ESP32 (e.g. WROOM-32 dev board)</td><td>Wi-Fi test build: setup, settings page, Home Assistant and radio with simulated box hardware</td></tr>
+    <tr><td>ESP32-S3 (the box, or an N16R8 dev board)</td><td>The full box firmware</td></tr>
+    <tr><td>ESP32 (e.g. WROOM-32 dev board)</td><td>Wi-Fi test build with simulated box hardware</td></tr>
   </table>
 </div>
 </main>
+
+<script type="module">
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.7.1/bundle.js";
+
+const $ = id => document.getElementById(id);
+const FILTERS = [{ usbVendorId: 0x303a }, { usbVendorId: 0x10c4 }, { usbVendorId: 0x1a86 }, { usbVendorId: 0x0403 }];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let manifest;
+
+/* ---------- page helpers ---------- */
+const show = (id, on = true) => $(id).classList.toggle('hide', !on);
+function status(t, kind) { $('status').textContent = t; $('status').className = 'status ' + (kind || ''); }
+function detail(t) { $('detail').textContent = t || ''; }
+function bar(p) { show('bar', p !== null); if (p !== null) $('bar').firstElementChild.style.width = Math.round(p) + '%'; }
+function log(t) { const l = $('log'); l.textContent += t; if (l.textContent.length > 60000) l.textContent = l.textContent.slice(-40000); l.scrollTop = l.scrollHeight; }
+function fail(msg, hint) {
+  status(msg, 'bad'); detail(hint || ''); bar(null);
+  $('b_install').disabled = $('b_wifi').disabled = false; show('c_start');
+}
+
+async function loadManifest() {
+  manifest = await (await fetch('manifest.json', { cache: 'no-store' })).json();
+  $('ver').textContent = manifest.version;
+}
+
+/* ---------- 1. flash ---------- */
+async function install() {
+  const port = await navigator.serial.requestPort({ filters: FILTERS });
+  const info = port.getInfo();
+  start();
+  status('Connecting to the board…'); bar(null); detail('');
+  const transport = new Transport(port, false);
+  const loader = new ESPLoader({
+    transport, baudrate: 921600, romBaudrate: 115200,
+    terminal: { clean() {}, writeLine(d) { log(d + '\n'); }, write(d) { log(d); } },
+  });
+  let chip;
+  try { await loader.main(); chip = loader.chip.CHIP_NAME; }
+  catch (e) {
+    try { await transport.disconnect(); } catch (_) {}
+    return fail('Could not talk to the board.', 'Hold the BOOT button, tap RST, release BOOT, then try again. ' + e.message);
+  }
+  const build = manifest.builds.find(b => b.chipFamily === chip);
+  if (!build) { await transport.disconnect(); return fail('This page has no firmware for ' + chip + '.'); }
+  status('Found ' + chip + '. Downloading the firmware…');
+  const parts = [];
+  for (const p of build.parts) {
+    const r = await fetch(p.path, { cache: 'no-store' });
+    if (!r.ok) { await transport.disconnect(); return fail('Could not download ' + p.path); }
+    parts.push({ data: new Uint8Array(await r.arrayBuffer()), address: p.offset });
+  }
+  try {
+    if ($('erase').checked) { status('Erasing the board (up to a minute)…'); await loader.eraseFlash(); }
+    status('Installing on the ' + chip + '…'); bar(0);
+    await loader.writeFlash({
+      fileArray: parts, flashMode: 'keep', flashFreq: 'keep', flashSize: 'keep', eraseAll: false, compress: true,
+      reportProgress: (i, written, total) => { bar(written / total * 100); detail(Math.round(written / 1024) + ' of ' + Math.round(total / 1024) + ' kB'); },
+    });
+    status('Installed. Restarting the board…'); detail(''); bar(null);
+    /* boot pin released (DTR off), then a reset pulse on EN (RTS): the board starts the new firmware */
+    await loader.after('custom_reset', false, 'D0|R1|W120|R0');
+  } catch (e) {
+    try { await transport.disconnect(); } catch (_) {}
+    return fail('Installing failed.', e.message);
+  }
+  try { await transport.disconnect(); } catch (_) {}
+  await sleep(1500);
+  await improvSetup(port, info);
+}
+
+/* ---------- 2. Wi-Fi over Improv (the firmware listens on the same USB port) ---------- */
+const HDR = [73, 77, 80, 82, 79, 86];   // "IMPROV"
+let io = null;
+
+function packet(type, data) {
+  const b = [...HDR, 1, type, data.length, ...data];
+  let s = 0; for (const x of b) s = (s + x) & 255;
+  return new Uint8Array([...b, s, 10]);
+}
+const enc = s => [...new TextEncoder().encode(s)];
+const rpc = (cmd, data = []) => packet(3, [cmd, data.length, ...data]);
+
+class Improv {
+  constructor(port) { this.port = port; this.buf = []; this.waiters = []; this.listeners = []; this.text = ''; }
+  async open() {
+    await this.port.open({ baudRate: 115200 });
+    this.writer = this.port.writable.getWriter();
+    this.reader = this.port.readable.getReader();
+    this.loop();
+  }
+  async close() {
+    try { await this.reader.cancel(); } catch (_) {}
+    try { this.reader.releaseLock(); } catch (_) {}
+    try { this.writer.releaseLock(); } catch (_) {}
+    try { await this.port.close(); } catch (_) {}
+  }
+  async loop() {
+    try {
+      while (true) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        for (const b of value) this.byte(b);
+      }
+    } catch (_) {}
+  }
+  byte(b) {
+    this.buf.push(b);
+    // keep anything that cannot be the start of "IMPROV" out of the packet buffer
+    while (this.buf.length) {
+      const n = Math.min(this.buf.length, 6);
+      let match = true;
+      for (let i = 0; i < n; i++) if (this.buf[i] !== HDR[i]) { match = false; break; }
+      if (match) break;
+      const c = this.buf.shift();
+      if (c === 10) { if (this.text.trim()) log(this.text + '\n'); this.text = ''; } else if (c !== 13) this.text += String.fromCharCode(c);
+    }
+    if (this.buf.length >= 9) {
+      const len = this.buf[8], total = 9 + len + 1;
+      if (this.buf.length >= total) {
+        const p = this.buf.splice(0, total);
+        let s = 0; for (let i = 0; i < total - 1; i++) s = (s + p[i]) & 255;
+        if (s === p[total - 1] && p[6] === 1) this.packet(p[7], p.slice(9, 9 + len));
+      }
+    }
+  }
+  packet(type, d) {
+    let msg = { type };
+    if (type === 1 || type === 2) msg.value = d[0];
+    if (type === 4) {
+      msg.cmd = d[0]; msg.strings = [];
+      let i = 2; const end = 2 + d[1];
+      while (i < end) { const l = d[i++]; msg.strings.push(new TextDecoder().decode(new Uint8Array(d.slice(i, i + l)))); i += l; }
+    }
+    for (const l of [...this.listeners]) l(msg);
+    for (const w of [...this.waiters]) if (w.test(msg)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.resolve(msg); }
+  }
+  wait(test, ms) {
+    return new Promise((resolve, reject) => {
+      const w = { test, resolve };
+      this.waiters.push(w);
+      setTimeout(() => { const i = this.waiters.indexOf(w); if (i >= 0) { this.waiters.splice(i, 1); reject(new Error('timeout')); } }, ms);
+    });
+  }
+  send(bytes) { return this.writer.write(bytes); }
+}
+
+async function openImprov(port, info) {
+  // the board's USB may drop and come back while it restarts: keep trying, and look for it again
+  for (let t = 0; t < 40; t++) {
+    const ports = [port, ...(await navigator.serial.getPorts()).filter(p => {
+      const i = p.getInfo(); return p !== port && i.usbVendorId === info.usbVendorId && i.usbProductId === info.usbProductId; })];
+    for (const p of ports) {
+      const c = new Improv(p);
+      try { await c.open(); return c; } catch (_) {}
+    }
+    await sleep(500);
+  }
+  return null;
+}
+
+async function improvSetup(port, info) {
+  status('Waiting for the board to start…'); detail('');
+  io = await openImprov(port, info);
+  if (!io) return fail('The board did not come back after restarting.', 'Press its RST button, then click "Wi-Fi setup only".');
+  let infoMsg = null;
+  for (let t = 0; t < 25 && !infoMsg; t++) {             // the firmware needs a few seconds to start
+    io.send(rpc(3));
+    try { infoMsg = await io.wait(m => m.type === 4 && m.cmd === 3, 1000); } catch (_) {}
+  }
+  if (!infoMsg) {
+    await io.close();
+    return fail('The board is not answering.', 'If it stays in download mode, press its RST button, then click "Wi-Fi setup only". The messages below may show why.');
+  }
+  const [fw, ver, chip, name] = infoMsg.strings;
+  status(name + ' is running ' + fw + ' ' + ver + '.', 'ok');
+  detail('Now pick its room name and your Wi-Fi.');
+  const room = name.replace(/^Zumungo\s+/i, '');
+  $('room').value = /^Streamer [0-9A-F]{4}$/.test(room) ? '' : room;
+  $('room').placeholder = 'Kitchen';
+  show('c_wifi');
+  await scan();
+}
+
+async function scan() {
+  const sel = $('net');
+  sel.innerHTML = '<option>Looking for networks…</option>';
+  const nets = [];
+  await new Promise(resolve => {
+    const l = m => {
+      if (m.type !== 4 || m.cmd !== 4) return;
+      if (!m.strings.length) { io.listeners.splice(io.listeners.indexOf(l), 1); resolve(); return; }
+      nets.push({ ssid: m.strings[0], rssi: +m.strings[1], secure: m.strings[2] === 'YES' });
+    };
+    io.listeners.push(l);
+    setTimeout(() => { const i = io.listeners.indexOf(l); if (i >= 0) io.listeners.splice(i, 1); resolve(); }, 15000);
+    io.send(rpc(4));
+  });
+  nets.sort((a, b) => b.rssi - a.rssi);
+  sel.innerHTML = '';
+  for (const n of nets) {
+    const bars = n.rssi > -55 ? '▮▮▮▮' : n.rssi > -67 ? '▮▮▮▯' : n.rssi > -78 ? '▮▮▯▯' : '▮▯▯▯';
+    sel.add(new Option(n.ssid + '  ' + bars + (n.secure ? '' : '  (open)'), n.ssid));
+  }
+  sel.add(new Option('Other network…', '__other'));
+  sel.onchange = () => show('ssid', sel.value === '__other');
+  show('ssid', !nets.length); if (!nets.length) sel.value = '__other';
+}
+
+async function join() {
+  const ssid = $('net').value === '__other' ? $('ssid').value.trim() : $('net').value;
+  const pass = $('pass').value, room = $('room').value.trim();
+  if (!ssid) { alert('Choose a network'); return; }
+  $('b_join').disabled = $('b_rescan').disabled = true;
+  try {
+    if (room) {
+      const nb = enc(room).slice(0, 31);
+      io.send(rpc(6, [nb.length, ...nb]));
+      try { await io.wait(m => m.type === 4 && m.cmd === 6, 4000); } catch (_) {}
+    }
+    status('Joining "' + ssid + '"…'); detail('This takes up to 30 seconds.'); bar(null);
+    const s = enc(ssid), p = enc(pass);
+    io.send(rpc(1, [s.length, ...s, p.length, ...p]));
+    const r = await io.wait(m => (m.type === 4 && m.cmd === 1) || (m.type === 2 && m.value === 3), 45000);
+    if (r.type === 2) {
+      status('The board could not join "' + ssid + '".', 'bad'); detail('Check the password and try again.');
+      return;
+    }
+    const url = r.strings[0] || '';
+    let host = '';
+    try { io.send(rpc(5)); host = (await io.wait(m => m.type === 4 && m.cmd === 5, 3000)).strings[0]; } catch (_) {}
+    let full = room;
+    try { io.send(rpc(6, [])); full = (await io.wait(m => m.type === 4 && m.cmd === 6, 3000)).strings[0]; } catch (_) {}
+    await io.close();
+    show('c_wifi', false); show('c_progress', false); show('c_done');
+    $('done_msg').textContent = (full || 'The board') + ' is on your Wi-Fi.';
+    $('done_hint').innerHTML = 'Its settings page is at <b>' + url + '</b>' + (host ? ' and at <b>http://' + host + '.local/</b>' : '') + '. Bookmark it.';
+    $('done_link').href = url;
+  } catch (e) {
+    status('No answer from the board while joining.', 'bad'); detail('Try again, or press RST and click "Wi-Fi setup only".');
+  } finally {
+    $('b_join').disabled = $('b_rescan').disabled = false;
+  }
+}
+
+async function wifiOnly() {
+  const port = await navigator.serial.requestPort({ filters: FILTERS });
+  start();
+  await improvSetup(port, port.getInfo());
+}
+
+function start() {
+  $('b_install').disabled = $('b_wifi').disabled = true;
+  show('c_start', false); show('c_progress'); show('c_done', false); show('c_wifi', false);
+  $('log').textContent = '';
+}
+
+if (!('serial' in navigator)) {
+  $('unsupported').textContent = 'This browser cannot talk to USB devices. Open this page in Chrome or Edge on a computer.';
+  $('b_install').disabled = $('b_wifi').disabled = true;
+}
+$('b_install').onclick = () => install().catch(e => { if (e.name !== 'NotFoundError') fail('Something went wrong.', e.message); });
+$('b_wifi').onclick = () => wifiOnly().catch(e => { if (e.name !== 'NotFoundError') fail('Something went wrong.', e.message); });
+$('b_join').onclick = join;
+$('b_rescan').onclick = scan;
+loadManifest();
+</script>
 </body>
 </html>

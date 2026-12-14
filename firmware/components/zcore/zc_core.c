@@ -33,10 +33,18 @@ static const char *s_product;
 
 typedef struct { uint32_t ver; zc_settings_t s; } stored_t;
 
+/* "Streamer 3F89": unnamed boxes stay distinct; same 4 characters as the setup hotspot */
+static void default_room(char *out, size_t n)
+{
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(out, n, "Streamer %02X%02X", mac[4], mac[5]);
+}
+
 static void defaults(zc_settings_t *c)
 {
     memset(c, 0, sizeof(*c));
-    strcpy(c->room, "Streamer");
+    default_room(c->room, sizeof(c->room));
     c->eq_preset = 0;
     c->volume = 30;
     c->max_volume = 100;
@@ -68,7 +76,7 @@ static void sanitize(zc_settings_t *c)
     c->mqtt_uri[sizeof(c->mqtt_uri) - 1] = 0;
     c->mqtt_user[sizeof(c->mqtt_user) - 1] = 0;
     c->mqtt_pass[sizeof(c->mqtt_pass) - 1] = 0;
-    if (!c->room[0]) strcpy(c->room, "Streamer");
+    if (!c->room[0] || !strcmp(c->room, "Streamer")) default_room(c->room, sizeof(c->room));
 }
 
 static void load(void)

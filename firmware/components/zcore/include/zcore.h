@@ -80,6 +80,7 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product);
 void      zc_settings_get(zc_settings_t *out);
 esp_err_t zc_settings_set(const zc_settings_t *in);
 void      zc_full_name(char *out, size_t n);           /* "Zumungo Kitchen" */
+void      zc_hostname(char *out, size_t n);            /* "zumungo-kitchen" (.local) */
 
 /* Something on the box changed: Home Assistant and the page are updated shortly. */
 void      zc_notify(void);

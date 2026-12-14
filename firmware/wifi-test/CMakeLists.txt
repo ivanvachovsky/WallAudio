@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.2.1-wifitest")
+set(PROJECT_VER "0.2.2-wifitest")
 set(EXTRA_COMPONENT_DIRS ../components ../third_party/mdns)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(zumungo-wifi-test)

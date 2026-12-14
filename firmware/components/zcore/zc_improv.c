@@ -8,6 +8,8 @@
  */
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <strings.h>
 #include "zcore.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
@@ -23,7 +25,7 @@ static const char HDR[6] = { 'I', 'M', 'P', 'R', 'O', 'V' };
 enum { T_STATE = 1, T_ERROR = 2, T_RPC = 3, T_RESULT = 4 };
 enum { ST_READY = 2, ST_PROVISIONING = 3, ST_PROVISIONED = 4 };
 enum { E_NONE = 0, E_INVALID = 1, E_UNKNOWN_CMD = 2, E_NO_CONNECT = 3, E_UNKNOWN = 0xFF };
-enum { C_WIFI = 1, C_STATE = 2, C_INFO = 3, C_SCAN = 4 };
+enum { C_WIFI = 1, C_STATE = 2, C_INFO = 3, C_SCAN = 4, C_HOSTNAME = 5, C_NAME = 6 };
 
 static void (*s_write)(const uint8_t *d, size_t n);
 static uint8_t s_buf[300];
@@ -137,6 +139,32 @@ static void handle(const uint8_t *p, size_t n)
             send_error(E_NO_CONNECT);
             send_state(ST_READY);
         }
+        break;
+    }
+    case C_NAME: {                                /* device name = "Zumungo <room>"; set changes the room */
+        if (dl >= 1 && a[0] > 0 && 1 + a[0] <= dl) {
+            char nm[48] = {0};
+            size_t l = a[0] < sizeof(nm) - 1 ? a[0] : sizeof(nm) - 1;
+            memcpy(nm, a + 1, l);
+            const char *room = !strncasecmp(nm, "Zumungo ", 8) ? nm + 8 : nm;
+            while (*room == ' ') room++;
+            if (*room) {
+                zc_settings_t *st = malloc(sizeof(*st));
+                if (st) { zc_settings_get(st); strlcpy(st->room, room, sizeof(st->room)); zc_settings_set(st); free(st); }
+                ESP_LOGI(TAG, "installer named the room \"%s\"", room);
+            }
+        }
+        char name[48];
+        zc_full_name(name, sizeof(name));
+        const char *s[] = { name };
+        send_result(C_NAME, s, 1);
+        break;
+    }
+    case C_HOSTNAME: {
+        char h[48];
+        zc_hostname(h, sizeof(h));
+        const char *s[] = { h };
+        send_result(C_HOSTNAME, s, 1);
         break;
     }
     default:

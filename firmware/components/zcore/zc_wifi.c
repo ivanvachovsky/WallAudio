@@ -95,7 +95,7 @@ int zc_wifi_rssi(void)
 }
 
 /* "Zumungo Living Room" -> "zumungo-living-room" */
-static void hostname(char *out, size_t n)
+void zc_hostname(char *out, size_t n)
 {
     zc_settings_t *c = malloc(sizeof(*c));
     if (!c) { strlcpy(out, "zumungo", n); return; }
@@ -115,7 +115,7 @@ static void hostname(char *out, size_t n)
 void zc_wifi_apply_name(void)
 {
     char host[48], full[48];
-    hostname(host, sizeof(host));
+    zc_hostname(host, sizeof(host));
     zc_full_name(full, sizeof(full));
     if (s_sta) esp_netif_set_hostname(s_sta, host);
     mdns_hostname_set(host);
@@ -301,7 +301,7 @@ void zc_wifi_start(void)
 
     ESP_ERROR_CHECK(mdns_init());
     char host[48];
-    hostname(host, sizeof(host));
+    zc_hostname(host, sizeof(host));
     esp_netif_set_hostname(s_sta, host);
     mdns_hostname_set(host);
     char full[48];

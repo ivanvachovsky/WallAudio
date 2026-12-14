@@ -202,7 +202,7 @@ function drawState(){
 }
 
 function drawSettings(){
-  $('roomname').value=C.room;$('s_room').value=C.room==='Streamer'?'':C.room;
+  $('roomname').value=C.room;$('s_room').value=/^Streamer [0-9A-F]{4}$/.test(C.room)?'':C.room;$('s_room').placeholder='Kitchen';
   $('maxvol').value=C.max_volume;$('maxvolv').textContent=C.max_volume+' %';
   $('light').value=C.light_style;$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
   $('pflash').value=C.presence_flash?1:0;
@@ -250,7 +250,7 @@ async function join(ssid,pass,room,msgId){if(!ssid){msg(msgId,'Pick a network',f
     msg(msgId,'Saved. The box restarts and joins "'+ssid+'". Reconnect your phone to your home Wi-Fi, then open http://zumungo-'+(room||C.room).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.local (or find the box\'s address in your router).',true)}
   catch(e){msg(msgId,e.message,false)}}
 $('s_scan').onclick=()=>scan('s_nets','s_scanmsg','s_ssid');
-$('s_join').onclick=()=>join($('s_ssid').value.trim(),$('s_pass').value,$('s_room').value.trim()||'Streamer','s_msg');
+$('s_join').onclick=()=>join($('s_ssid').value.trim(),$('s_pass').value,$('s_room').value.trim()||null,'s_msg');
 $('scan').onclick=()=>scan('nets','scanmsg','ssid');
 $('join').onclick=()=>{if(confirm('Move the box to "'+$('ssid').value+'"? If the password is wrong, the box opens its setup hotspot again after 5 minutes.'))join($('ssid').value.trim(),$('pass').value,null,'w_msg')};
 

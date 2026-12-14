@@ -233,7 +233,9 @@ static void console_start(void)
 {
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&uc));
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     usb_serial_jtag_vfs_use_driver();
+#endif
     esp_console_config_t cc = ESP_CONSOLE_CONFIG_DEFAULT();
     cc.max_cmdline_length = sizeof(s_line);
     ESP_ERROR_CHECK(esp_console_init(&cc));
