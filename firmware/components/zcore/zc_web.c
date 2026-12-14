@@ -133,8 +133,10 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddBoolToObject(j, "muted", st.muted);
     cJSON_AddBoolToObject(j, "room_on", st.room_on);
     cJSON_AddStringToObject(j, "source", st.source ? st.source : "idle");
-    cJSON_AddStringToObject(j, "title", rs->playing && rs->title[0] ? rs->title : st.title);
-    cJSON_AddStringToObject(j, "artist", rs->playing ? rs->station : st.artist);
+    /* now playing, the same three lines for every source */
+    cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
+    cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
+    cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
     if (st.has_power) {
         cJSON *p = cJSON_AddObjectToObject(j, "power");
         cJSON_AddNumberToObject(p, "supply_v", st.supply_v);
@@ -159,6 +161,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddNumberToObject(ra, "preset", rs->preset);
     cJSON_AddStringToObject(ra, "station", rs->station);
     cJSON_AddStringToObject(ra, "title", rs->title);
+    cJSON_AddStringToObject(ra, "song", rs->song);
+    cJSON_AddStringToObject(ra, "artist", rs->artist);
     cJSON_AddStringToObject(ra, "codec", rs->codec == ZC_CODEC_MP3 ? "MP3" : rs->codec == ZC_CODEC_AAC ? "AAC" : "");
     cJSON_AddNumberToObject(ra, "kbps", rs->kbps_nominal);
     cJSON_AddNumberToObject(ra, "kbps_measured", (int)(rs->kbps_measured + 0.5f));

@@ -99,7 +99,10 @@ esp_err_t zc_radio_play_preset(int idx);               /* 0..5 */
 esp_err_t zc_radio_play_url(const char *url);
 void      zc_radio_stop(void);
 typedef struct {
-    bool playing; int preset; char station[64]; char title[96]; char url[192];
+    bool playing; int preset; char station[64];
+    char title[96];               /* the whole ICY line, e.g. "Rick James - Give It To Me, Baby" */
+    char song[96], artist[64];    /* split from it when it has the usual "Artist - Song" form */
+    char url[192];
     zc_codec_t codec; uint32_t kbps_nominal; float kbps_measured; uint32_t reconnects;
     char error[64];
 } zc_radio_status_t;

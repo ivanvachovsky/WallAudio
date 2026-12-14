@@ -105,8 +105,22 @@ static void parse_meta(const char *m)
     memcpy(raw, t, k); raw[k] = 0;
     char title[96];
     to_utf8(raw, title, sizeof(title));
+    /* most stations send "Artist - Song"; keep both parts, or the whole line as the song */
+    char song[96] = "", artist[64] = "";
+    const char *dash = strstr(title, " - ");
+    if (dash && dash > title && dash[3]) {
+        size_t al = dash - title < (int)sizeof(artist) - 1 ? (size_t)(dash - title) : sizeof(artist) - 1;
+        memcpy(artist, title, al); artist[al] = 0;
+        strlcpy(song, dash + 3, sizeof(song));
+    } else {
+        strlcpy(song, title, sizeof(song));
+    }
     bool changed = false;
-    WITH_ST(if (strcmp(s_st.title, title)) { strlcpy(s_st.title, title, sizeof(s_st.title)); changed = true; });
+    WITH_ST(if (strcmp(s_st.title, title)) {
+        strlcpy(s_st.title, title, sizeof(s_st.title));
+        strlcpy(s_st.song, song, sizeof(s_st.song));
+        strlcpy(s_st.artist, artist, sizeof(s_st.artist));
+        changed = true; });
     if (changed) { ESP_LOGI(TAG, "now: %s", title); zc_notify(); }
 }
 
@@ -232,7 +246,7 @@ static void radio_task(void *arg)
         while (true) {
             s_stop_req = false;
             if (cmd.stop) {
-                WITH_ST(s_st.playing = false; s_st.preset = -1; s_st.title[0] = 0; s_st.station[0] = 0; s_st.error[0] = 0;
+                WITH_ST(s_st.playing = false; s_st.preset = -1; s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.station[0] = 0; s_st.error[0] = 0;
                         s_st.kbps_measured = 0; s_st.codec = ZC_CODEC_UNKNOWN);
                 zc_notify();
                 break;
@@ -245,7 +259,7 @@ static void radio_task(void *arg)
             else strlcpy(url, cmd.url, sizeof(url));
             free(c);
             WITH_ST(s_st.playing = true; s_st.preset = cmd.preset; strlcpy(s_st.station, name, sizeof(s_st.station));
-                    s_st.title[0] = 0; s_st.reconnects = 0; s_st.kbps_measured = 0);
+                    s_st.title[0] = 0; s_st.song[0] = 0; s_st.artist[0] = 0; s_st.reconnects = 0; s_st.kbps_measured = 0);
             int fails = 0;
             while (play_once(url)) {                          /* dropped: try again, slowly backing off */
                 if (++fails > 10) { set_error("station not reachable, stopped"); break; }

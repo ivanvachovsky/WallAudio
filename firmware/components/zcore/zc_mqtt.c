@@ -142,7 +142,9 @@ static void announce_all(void)
     cJSON_AddStringToObject(j, "icon", "mdi:bluetooth-connect");
     announce("button", "bt_pair", "Bluetooth pairing", j);
 
-    sensor("playing", "Now playing", "{{ value_json.title }}", NULL, NULL);
+    sensor("playing", "Song", "{{ value_json.song }}", NULL, NULL);
+    sensor("artist", "Performer", "{{ value_json.artist }}", NULL, NULL);
+    sensor("station", "Station", "{{ value_json.station }}", NULL, NULL);
     sensor("source", "Source", "{{ value_json.source }}", NULL, NULL);
     if (st.has_sensors) {
         sensor("temperature", "Temperature", "{{ value_json.temp_c }}", "°C", "temperature");
@@ -182,7 +184,9 @@ static void publish_state(void)
     if (rs->playing && rs->preset >= 0) snprintf(radio, sizeof(radio), "%d %s", rs->preset + 1, c->radio[rs->preset].name[0] ? c->radio[rs->preset].name : "Station");
     cJSON_AddStringToObject(j, "radio", radio);
     cJSON_AddStringToObject(j, "source", rs->playing ? "radio" : (st.source ? st.source : "idle"));
-    cJSON_AddStringToObject(j, "title", rs->playing ? (rs->title[0] ? rs->title : rs->station) : st.title);
+    cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
+    cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
+    cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
     if (st.has_sensors) {
         cJSON_AddNumberToObject(j, "temp_c", (int)(st.temp_c * 10 + (st.temp_c >= 0 ? 0.5f : -0.5f)) / 10.0);
         cJSON_AddNumberToObject(j, "rh", (int)(st.rh + 0.5f));

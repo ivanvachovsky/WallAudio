@@ -29,6 +29,7 @@ button:disabled{opacity:.5}
 input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .now{font-size:18px;font-weight:600;min-height:25px}
 .sub{color:var(--dim);font-size:14px;min-height:20px}
+.performer{font-size:16px;min-height:22px}
 .big{font-size:34px;font-weight:700;min-width:64px;text-align:right}
 .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .presets button{text-align:left;min-height:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -82,6 +83,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
 <section>
   <h2>Now playing</h2>
   <div class="now" id="title">Nothing playing</div>
+  <div class="performer" id="performer"></div>
   <div class="sub" id="artist"></div>
   <div class="row"><div class="grow"><input type="range" id="vol" min="0" max="100"></div><div class="big" id="volv">0</div></div>
   <div class="btns">
@@ -183,9 +185,11 @@ function drawState(){
   $('setup').classList.add('hide');$('app').classList.remove('hide');
   $('name').textContent=S.name;
   const w=S.wifi;$('wifipill').textContent=w.state==='connected'?('Wi-Fi '+w.rssi+' dBm'):w.state;$('wifipill').className='pill '+(w.state==='connected'?'ok':'warn');
-  const r=S.radio, title=S.title||(r.playing?r.station:'')||'Nothing playing';
-  $('title').textContent=title;
-  $('artist').textContent=r.playing?((r.title?r.station:'')+(r.codec?' · '+r.codec+' '+(r.kbps||r.kbps_measured)+' kbps':'')+(r.error?' · '+r.error:'')):(S.source!=='idle'?S.source+(S.artist?' · '+S.artist:''):'');
+  const r=S.radio;
+  $('title').textContent=S.song||(r.playing?r.station:'')||'Nothing playing';
+  $('performer').textContent=S.artist||'';
+  const src=r.playing?[r.station||'Internet radio',r.codec?(r.codec+' '+(r.kbps||r.kbps_measured)+' kbps'):'',r.error].filter(Boolean).join(' · '):(S.source!=='idle'?S.source:'');
+  $('artist').textContent=src;
   if(!busy){$('vol').value=S.volume;$('volv').textContent=S.volume}
   $('mute').classList.toggle('on',S.muted);$('mute').textContent=S.muted?'Muted':'Mute';
   $('room').classList.toggle('on',S.room_on);$('room').textContent=S.room_on?'Room on':'Room off';
