@@ -348,6 +348,11 @@ static uint8_t *s_dec_out;
 static uint32_t s_dec_cap;
 static bool flac_feed(esp_audio_simple_dec_handle_t dec, uint8_t *d, size_t n, bool eos, uint32_t gen, bool *first)
 {
+    if (!s_dec_out) {                                         /* the decoder needs a real buffer to start with */
+        s_dec_cap = 32768;
+        s_dec_out = heap_caps_malloc(s_dec_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_dec_out) { s_dec_cap = 0; ESP_LOGE(TAG, "no memory for decoded audio"); return false; }
+    }
     esp_audio_simple_dec_raw_t raw = { .buffer = d, .len = (uint32_t)n, .eos = eos };
     for (int guard = 0; guard < 64; guard++) {
         esp_audio_simple_dec_out_t out = { .buffer = s_dec_out, .len = s_dec_cap };
