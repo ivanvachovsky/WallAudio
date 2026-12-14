@@ -22,6 +22,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -117,6 +118,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(j, "firmware", esp_app_get_description()->version);
     cJSON_AddNumberToObject(j, "uptime_s", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(j, "heap_free", esp_get_free_heap_size());
+    cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "heap_internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     cJSON *w = cJSON_AddObjectToObject(j, "wifi");
     static const char *ws[] = { "setup", "connecting", "connected" };
     cJSON_AddStringToObject(w, "state", ws[zc_wifi_state()]);

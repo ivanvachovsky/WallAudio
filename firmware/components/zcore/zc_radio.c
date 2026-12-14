@@ -410,7 +410,7 @@ void zc_radio_init(void)
     s_lock = xSemaphoreCreateMutex();
     s_q = xQueueCreate(4, sizeof(cmd_t));
     s_st.preset = -1;
-    xTaskCreate(radio_task, "zc_radio", 16384, NULL, 6, NULL);   /* the platform decodes in this task */
+    xTaskCreate(radio_task, "zc_radio", 12288, NULL, 6, NULL);   /* the platform decodes in this task */
     s_art_q = xQueueCreate(1, 96);
     xTaskCreate(art_task, "zc_art", 6144, NULL, 3, NULL);
 }
