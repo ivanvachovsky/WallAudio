@@ -33,16 +33,8 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .np{display:flex;gap:14px;align-items:center}.nptext{flex:1;min-width:0}
 .cover{flex:0 0 96px;height:96px;border-radius:10px;background:#0d0f11;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--dim)}
 .cover img{width:100%;height:100%;object-fit:cover}
-.meter{position:relative;height:10px;margin:14px 0 4px;border-radius:6px;background:#0d0f11;overflow:hidden;
-  background-image:repeating-linear-gradient(90deg,transparent 0 calc(4.166% - 2px),#1a1d21 calc(4.166% - 2px) 4.166%)}
-.mfill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:6px;
-  background:linear-gradient(90deg,#3fb27f 0%,#4cc38a 55%,#f2b33d 82%,#ef5b5b 100%);background-size:var(--mw,100%) 100%;
-  -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(4.166% - 2px),transparent calc(4.166% - 2px) 4.166%);
-  mask:repeating-linear-gradient(90deg,#000 0 calc(4.166% - 2px),transparent calc(4.166% - 2px) 4.166%)}
-.mpeak{position:absolute;top:0;bottom:0;width:3px;left:0;background:#e9ecef;opacity:0;border-radius:2px}
-.meter.flow .mfill{width:100%!important;opacity:1;background:linear-gradient(90deg,transparent,#7cc0ff 35%,#4ea3ff 50%,#7cc0ff 65%,transparent);background-size:45% 100%;
-  background-repeat:no-repeat;animation:flow 1.4s linear infinite}
-@keyframes flow{from{background-position:-40% 0}to{background-position:140% 0}}
+.vus{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 6px}
+.vus canvas{width:100%;aspect-ratio:1.55;display:block;border-radius:10px}
 .big{font-size:34px;font-weight:700;min-width:64px;text-align:right}
 .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .presets button{text-align:left;min-height:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -104,7 +96,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
       <div class="sub" id="artist"></div>
     </div>
   </div>
-  <div class="meter" id="meter" title="Music level"><div class="mfill" id="mfill"></div><div class="mpeak" id="mpeak"></div></div>
+  <div class="vus" title="Music level, left and right"><canvas id="vuL"></canvas><canvas id="vuR"></canvas></div>
   <div class="row"><div class="grow"><input type="range" id="vol" min="0" max="100"></div><div class="big" id="volv">0</div></div>
   <div class="btns">
     <button id="mute">Mute</button>
@@ -298,33 +290,106 @@ $('r_save').onclick=async()=>{if(!picked)return;if(picked.url.length>191){alert(
   const name=prompt('Name for preset '+(i+1),picked.name);if(name===null)return;radio[i]={name:name.slice(0,31),url:picked.url};
   await save({radio});await loadSettings();msg('r_msg','Saved to preset '+(i+1),true)};
 
-/* ---- level meter: smooth rise, slow fall, peak hold ---- */
-let lvl = { target: 0, shown: 0, peak: 0, peakT: 0, known: true, flowing: false, busy: false };
+/* ---- L/R VU meters with needles ----
+   Scale like a real VU meter: needle travel is linear in voltage, 0 VU at 71% of full travel,
+   +3 VU at the end stop. 0 VU = VU_REF dB RMS below full scale. Needle ballistics: a damped
+   spring that reaches the reading in about 300 ms with a small overshoot, like the real thing. */
+const VU_REF = -16;
+const vuPos = vu => Math.pow(10, vu / 20) / Math.pow(10, 3 / 20);
+const vu = { busy: false, active: false, ch: [0, 1].map(() => ({ target: 0, x: 0, v: 0, peakT: -1e9 })), drawn: '' };
 async function pollLevel() {
-  const active = S.source && (S.source !== 'idle' || (S.radio && S.radio.playing));
-  if (document.hidden || !active || lvl.busy) { if (!active) { lvl.target = 0; lvl.flowing = false; } return; }
-  lvl.busy = true;
+  const active = !!(S.source && (S.source !== 'idle' || (S.radio && S.radio.playing)));
+  vu.active = active;
+  if (!active) { vu.ch.forEach(c => c.target = 0); return; }
+  if (document.hidden || vu.busy) return;
+  vu.busy = true;
   try {
     const j = await api('/api/level');
-    lvl.known = j.known;
-    lvl.flowing = !j.known && j.radio && j.kbps > 0;       /* the test board can only show data arriving */
-    lvl.target = j.known ? Math.max(0, Math.min(1, (j.db + 60) / 60)) : 0;
-  } catch (e) {}
-  lvl.busy = false;
-}
-function drawMeter() {
-  const m = $('meter');
-  m.classList.toggle('flow', lvl.flowing);
-  if (!lvl.flowing) {
-    lvl.shown = lvl.target > lvl.shown ? lvl.shown + (lvl.target - lvl.shown) * 0.6 : lvl.shown * 0.9 + lvl.target * 0.1;
-    const w = (lvl.shown * 100).toFixed(1);
-    $('mfill').style.width = w + '%';
-    $('mfill').style.setProperty('--mw', lvl.shown > 0.01 ? (100 / lvl.shown).toFixed(0) + '%' : '100%');
     const now = performance.now();
-    if (lvl.shown >= lvl.peak) { lvl.peak = lvl.shown; lvl.peakT = now; }
-    else if (now - lvl.peakT > 1200) lvl.peak = Math.max(lvl.shown, lvl.peak - 0.01);
-    $('mpeak').style.left = 'calc(' + (lvl.peak * 100).toFixed(1) + '% - 3px)';
-    $('mpeak').style.opacity = lvl.peak > 0.02 ? 0.9 : 0;
+    [[j.l, j.pl], [j.r, j.pr]].forEach(([rms, pk], i) => {
+      const c = vu.ch[i];
+      c.target = rms === undefined ? 0 : Math.min(1.06, vuPos(rms - VU_REF));
+      if (pk !== undefined && pk > -1) c.peakT = now;
+    });
+  } catch (e) {}
+  vu.busy = false;
+}
+function vuFace(cv, label, x, peakOn, lit) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  /* bezel */
+  const rr = (x0, y0, w, h, r) => { g.beginPath(); g.moveTo(x0 + r, y0); g.arcTo(x0 + w, y0, x0 + w, y0 + h, r); g.arcTo(x0 + w, y0 + h, x0, y0 + h, r); g.arcTo(x0, y0 + h, x0, y0, r); g.arcTo(x0, y0, x0 + w, y0, r); g.closePath(); };
+  let gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#2c3036'); gr.addColorStop(1, '#0b0c0e');
+  rr(0, 0, W, H, 10); g.fillStyle = gr; g.fill();
+  const m = Math.max(4, W * 0.035), fx = m, fy = m, fw = W - 2 * m, fh = H - 2 * m;
+  g.save(); rr(fx, fy, fw, fh, 6); g.clip();
+  /* backlit cream face */
+  gr = g.createRadialGradient(W / 2, H * 0.95, H * 0.1, W / 2, H * 0.7, W * 0.75);
+  gr.addColorStop(0, lit ? '#fff6d6' : '#efe3bd'); gr.addColorStop(0.55, lit ? '#f4e2a8' : '#e0cf98'); gr.addColorStop(1, lit ? '#d9bd73' : '#bba564');
+  g.fillStyle = gr; g.fillRect(fx, fy, fw, fh);
+  /* scale geometry: pivot below the face */
+  const px = W / 2, py = H * 1.12, R = H * 0.86, sweep = 50 * Math.PI / 180;
+  const ang = p => -Math.PI / 2 - sweep + 2 * sweep * p;
+  const at = (p, r) => [px + r * Math.cos(ang(p)), py + r * Math.sin(ang(p))];
+  const rs = R * 0.80, fs = Math.max(8, W * 0.06);
+  g.lineCap = 'butt';
+  g.beginPath(); g.arc(px, py, rs, ang(vuPos(-20)), ang(vuPos(0))); g.strokeStyle = '#1b1712'; g.lineWidth = 1.2; g.stroke();
+  g.beginPath(); g.arc(px, py, rs + W * 0.012, ang(vuPos(0)), ang(1)); g.strokeStyle = '#c4231c'; g.lineWidth = W * 0.028; g.stroke();
+  g.font = '600 ' + fs + 'px Georgia,"Times New Roman",serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const t of [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]) {
+    const p = vuPos(t), red = t >= 0, big = [-20, -10, -7, -5, -3, 0, 3].includes(t);
+    const [x1, y1] = at(p, rs), [x2, y2] = at(p, rs + (big ? R * 0.09 : R * 0.06));
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = red ? '#c4231c' : '#1b1712'; g.lineWidth = big ? 1.6 : 1; g.stroke();
+    const [lx, ly] = at(p, rs + R * 0.17);
+    g.fillStyle = red ? '#c4231c' : '#1b1712'; g.fillText(String(Math.abs(t)), lx, ly);
+  }
+  for (const t of [-15, -4]) { const [x1, y1] = at(vuPos(t), rs), [x2, y2] = at(vuPos(t), rs + R * 0.04); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = '#1b1712'; g.lineWidth = 0.8; g.stroke(); }
+  g.font = '700 ' + fs * 1.15 + 'px Georgia,serif'; g.fillStyle = '#1b1712';
+  let [sx, sy] = at(0.1, rs - R * 0.14); g.fillText('−', sx, sy);
+  [sx, sy] = at(0.88, rs - R * 0.15); g.fillStyle = '#c4231c'; g.fillText('+', sx, sy);
+  g.fillStyle = '#1b1712'; g.font = 'italic 700 ' + fs * 1.9 + 'px Georgia,serif'; g.fillText('VU', W / 2, H * 0.6);
+  g.font = '600 ' + fs * 0.95 + 'px -apple-system,Roboto,sans-serif'; g.textAlign = 'left'; g.fillText(label, fx + W * 0.05, fy + fh - H * 0.2);
+  /* peak lamp */
+  const lx = fx + fw - W * 0.07, ly = fy + fh - H * 0.22, lr = Math.max(3, W * 0.02);
+  if (peakOn) { gr = g.createRadialGradient(lx, ly, 0, lx, ly, lr * 4); gr.addColorStop(0, 'rgba(255,60,40,.85)'); gr.addColorStop(1, 'rgba(255,60,40,0)'); g.fillStyle = gr; g.fillRect(lx - lr * 4, ly - lr * 4, lr * 8, lr * 8); }
+  g.beginPath(); g.arc(lx, ly, lr, 0, 2 * Math.PI); g.fillStyle = peakOn ? '#ff4b33' : '#5a1a14'; g.fill();
+  g.textAlign = 'right'; g.font = '600 ' + fs * 0.7 + 'px -apple-system,Roboto,sans-serif'; g.fillStyle = '#6b5a3a'; g.fillText('PEAK', lx - lr * 2, ly);
+  /* needle with soft shadow */
+  const p = Math.max(-0.03, Math.min(1.06, x));
+  const [nx, ny] = at(p, R * 1.02);
+  g.beginPath(); g.moveTo(px + 2, py + 2); g.lineTo(nx + 2, ny + 2); g.strokeStyle = 'rgba(60,40,10,.22)'; g.lineWidth = 2.4; g.stroke();
+  g.beginPath(); g.moveTo(px, py); g.lineTo(nx, ny); g.strokeStyle = '#111'; g.lineWidth = 1.6; g.stroke();
+  /* pivot housing along the bottom */
+  gr = g.createLinearGradient(0, fy + fh - H * 0.12, 0, fy + fh); gr.addColorStop(0, '#2a2d31'); gr.addColorStop(1, '#0d0e10');
+  g.beginPath(); g.ellipse(px, fy + fh + H * 0.04, W * 0.2, H * 0.16, 0, Math.PI, 2 * Math.PI); g.fillStyle = gr; g.fill();
+  /* glass */
+  gr = g.createLinearGradient(fx, fy, fx + fw * 0.6, fy + fh); gr.addColorStop(0, 'rgba(255,255,255,.28)'); gr.addColorStop(0.45, 'rgba(255,255,255,.05)'); gr.addColorStop(0.46, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(fx, fy, fw, fh);
+  g.restore();
+}
+let vuLast = 0;
+function drawMeter(t) {
+  const dt = Math.min(0.05, vuLast ? (t - vuLast) / 1000 : 0.016); vuLast = t;
+  const wn = 2 * Math.PI * 2.1, z = 0.78;
+  for (const c of vu.ch) {
+    for (let k = 0; k < 4; k++) {
+      const h = dt / 4, a = wn * wn * (c.target - c.x) - 2 * z * wn * c.v;
+      c.v += a * h; c.x += c.v * h;
+      if (c.x > 1.06) { c.x = 1.06; c.v = Math.min(0, c.v); }
+      if (c.x < -0.03) { c.x = -0.03; c.v = Math.max(0, c.v); }
+    }
+  }
+  const now = performance.now();
+  const pk = vu.ch.map(c => now - c.peakT < 350);
+  const key = vu.ch.map(c => c.x.toFixed(4)).join() + pk.join() + vu.active + $('vuL').clientWidth;
+  if (key !== vu.drawn) {
+    vu.drawn = key;
+    vuFace($('vuL'), 'L', vu.ch[0].x, pk[0], vu.active);
+    vuFace($('vuR'), 'R', vu.ch[1].x, pk[1], vu.active);
   }
   requestAnimationFrame(drawMeter);
 }

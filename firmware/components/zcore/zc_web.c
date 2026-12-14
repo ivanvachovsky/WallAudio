@@ -411,9 +411,15 @@ static esp_err_t h_level(httpd_req_t *r)
     zc_radio_status_t *rs = malloc(sizeof(*rs));
     bool radio = false; float kbps = 0;
     if (rs) { zc_radio_status(rs); radio = rs->playing; kbps = rs->kbps_measured; free(rs); }
-    char b[96];
-    snprintf(b, sizeof(b), "{\"db\":%.1f,\"known\":%s,\"radio\":%s,\"kbps\":%.0f}",
+    float lv[4] = { 1, 1, 1, 1 };
+    if (pf && pf->get_levels) pf->get_levels(lv);
+    char b[200];
+    int n = snprintf(b, sizeof(b), "{\"db\":%.1f,\"known\":%s,\"radio\":%s,\"kbps\":%.0f",
              db > 0 ? 0.0f : db, db > 0 ? "false" : "true", radio ? "true" : "false", kbps);
+    if (lv[0] <= 0 && n > 0 && n < (int)sizeof(b))
+        n += snprintf(b + n, sizeof(b) - n, ",\"l\":%.1f,\"r\":%.1f,\"pl\":%.1f,\"pr\":%.1f",
+                      lv[0], lv[1], lv[2], lv[3]);
+    if (n > 0 && n < (int)sizeof(b) - 1) { b[n] = '}'; b[n + 1] = 0; }
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     return httpd_resp_sendstr(r, b);

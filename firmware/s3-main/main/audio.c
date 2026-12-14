@@ -23,6 +23,7 @@ static volatile bool s_mute;
 static volatile bool s_bt_on;
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
+static volatile float s_src_lv[4];          /* before volume: mean-square L, R, peak L, R (linear) */
 #define MAX_SRC 3
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
@@ -46,6 +47,7 @@ static void audio_task(void *arg)
     float *tmp = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
+    float lv_sq[2] = { 0, 0 }, lv_pk[2] = { 0, 0 };
     for (;;) {
         size_t got = 0;
         if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
@@ -80,7 +82,11 @@ static void audio_task(void *arg)
                 if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
                 l += s; r += s;
             }
-            { float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r); if (a > src_pk) src_pk = a; }   /* before volume */
+            { float al = fabsf(l), ar = fabsf(r);                                       /* before volume */
+              float a = al > ar ? al : ar; if (a > src_pk) src_pk = a;
+              if (al > lv_pk[0]) { lv_pk[0] = al; }
+              if (ar > lv_pk[1]) { lv_pk[1] = ar; }
+              lv_sq[0] += l * l; lv_sq[1] += r * r; }
             gain += step;
             l *= gain; r *= gain;
             if (l > 0.999f) l = 0.999f; else if (l < -0.999f) l = -0.999f;
@@ -95,6 +101,10 @@ static void audio_task(void *arg)
         i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
         if (++pk_blocks >= 100 / BLOCK_MS) {
             s_out_peak = out_pk; s_bt_peak = bt_pk; s_src_peak = src_pk;
+            float nfr = (float)(frames * pk_blocks);
+            s_src_lv[0] = lv_sq[0] / nfr; s_src_lv[1] = lv_sq[1] / nfr;
+            s_src_lv[2] = lv_pk[0]; s_src_lv[3] = lv_pk[1];
+            lv_sq[0] = lv_sq[1] = lv_pk[0] = lv_pk[1] = 0;
             out_pk = bt_pk = src_pk = 0; pk_blocks = 0;
         }
     }
@@ -148,3 +158,10 @@ static float to_db(float a) { return a > 1e-6f ? 20.0f * log10f(a) : -120.0f; }
 float audio_out_peak_dbfs(void) { return to_db(s_out_peak); }
 float audio_bt_in_peak_dbfs(void) { return to_db(s_bt_peak); }
 float audio_src_peak_dbfs(void) { return to_db(s_src_peak); }
+void audio_src_levels(float lv[4])
+{
+    lv[0] = s_src_lv[0] > 1e-12f ? 10.0f * log10f(s_src_lv[0]) : -120.0f;
+    lv[1] = s_src_lv[1] > 1e-12f ? 10.0f * log10f(s_src_lv[1]) : -120.0f;
+    lv[2] = to_db(s_src_lv[2]);
+    lv[3] = to_db(s_src_lv[3]);
+}

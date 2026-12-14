@@ -94,12 +94,14 @@ static void radio_audio(const uint8_t *d, size_t n) { radioplay_feed(d, n); }
 static void radio_stop(void) { radioplay_stop(); s_radio_on = false; zc_notify(); }
 
 static float get_level(void) { return audio_src_peak_dbfs(); }
+static void get_levels(float lv[4]) { audio_src_levels(lv); }
 
 static const zc_platform_t s_pf = {
     .get_state = get_state, .set_volume = set_volume, .set_mute = set_mute, .set_room_on = set_room_on,
     .apply_settings = apply_settings, .bt_pair = bt_pair,
     .radio_start = radio_start, .radio_audio = radio_audio, .radio_stop = radio_stop,
     .get_level = get_level,
+    .get_levels = get_levels,
 };
 
 uint32_t net_audio_rate(void) { return s_rate_at_boot ? s_rate_at_boot : 48000; }

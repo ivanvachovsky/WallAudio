@@ -72,6 +72,9 @@ typedef struct {
     /* Optional: loudness of what the speakers get right now, dB below full scale (about -120 for
        silence); return a value above 0 when the box cannot measure it. Polled ~8 times a second. */
     float (*get_level)(void);
+    /* Optional: per-channel level for the page's L/R meters, dB below full scale:
+       lv[0] RMS left, lv[1] RMS right, lv[2] peak left, lv[3] peak right. */
+    void (*get_levels)(float lv[4]);
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;

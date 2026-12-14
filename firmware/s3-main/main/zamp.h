@@ -39,6 +39,7 @@ typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames
 void      audio_add_source(audio_src_fn fn);  /* up to 3 network sources, mixed */
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
+void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, peak L, peak R */
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
 
