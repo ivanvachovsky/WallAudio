@@ -22,7 +22,7 @@ static volatile int s_vol_pct = 25;
 static volatile bool s_mute;
 static volatile bool s_bt_on;
 static volatile float s_tone_hz, s_tone_amp;
-static volatile float s_out_peak, s_bt_peak;
+static volatile float s_out_peak, s_bt_peak, s_src_peak;
 static volatile audio_src_fn s_net;
 void audio_set_net_source(audio_src_fn fn) { s_net = fn; }
 
@@ -42,7 +42,7 @@ static void audio_task(void *arg)
     int32_t *rx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     int32_t *tx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     float *net = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
-    float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0;
+    float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     for (;;) {
         size_t got = 0;
@@ -70,6 +70,7 @@ static void audio_task(void *arg)
                 if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
                 l += s; r += s;
             }
+            { float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r); if (a > src_pk) src_pk = a; }   /* before volume */
             gain += step;
             l *= gain; r *= gain;
             if (l > 0.999f) l = 0.999f; else if (l < -0.999f) l = -0.999f;
@@ -83,8 +84,8 @@ static void audio_task(void *arg)
         size_t wr;
         i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
         if (++pk_blocks >= 100 / BLOCK_MS) {
-            s_out_peak = out_pk; s_bt_peak = bt_pk;
-            out_pk = bt_pk = 0; pk_blocks = 0;
+            s_out_peak = out_pk; s_bt_peak = bt_pk; s_src_peak = src_pk;
+            out_pk = bt_pk = src_pk = 0; pk_blocks = 0;
         }
     }
 }
@@ -136,3 +137,4 @@ void audio_tone(float hz, float dbfs)
 static float to_db(float a) { return a > 1e-6f ? 20.0f * log10f(a) : -120.0f; }
 float audio_out_peak_dbfs(void) { return to_db(s_out_peak); }
 float audio_bt_in_peak_dbfs(void) { return to_db(s_bt_peak); }
+float audio_src_peak_dbfs(void) { return to_db(s_src_peak); }

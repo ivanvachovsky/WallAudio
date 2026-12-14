@@ -400,13 +400,29 @@ static esp_err_t h_log(httpd_req_t *r)
     return e;
 }
 
+/* small and fast: the page polls it several times a second for its level meter */
+static esp_err_t h_level(httpd_req_t *r)
+{
+    const zc_platform_t *pf = zc_platform();
+    float db = pf && pf->get_level ? pf->get_level() : 1.0f;
+    zc_radio_status_t *rs = malloc(sizeof(*rs));
+    bool radio = false; float kbps = 0;
+    if (rs) { zc_radio_status(rs); radio = rs->playing; kbps = rs->kbps_measured; free(rs); }
+    char b[96];
+    snprintf(b, sizeof(b), "{\"db\":%.1f,\"known\":%s,\"radio\":%s,\"kbps\":%.0f}",
+             db > 0 ? 0.0f : db, db > 0 ? "false" : "true", radio ? "true" : "false", kbps);
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(r, b);
+}
+
 static esp_err_t h_reboot(httpd_req_t *r) { send_ok(r); restart_soon(); return ESP_OK; }
 
 void zc_web_start(void)
 {
     httpd_handle_t srv = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 20;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 7;
@@ -424,6 +440,7 @@ void zc_web_start(void)
         { "/api/update", HTTP_POST, h_update, NULL },
         { "/api/reboot", HTTP_POST, h_reboot, NULL },
         { "/api/log", HTTP_GET, h_log, NULL },
+        { "/api/level", HTTP_GET, h_level, NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);

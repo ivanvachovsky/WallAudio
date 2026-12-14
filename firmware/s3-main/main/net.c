@@ -95,10 +95,14 @@ static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; sl
 static void radio_audio(const uint8_t *d, size_t n) { /* decoder: next step */ }
 static void radio_stop(void) { s_radio_on = false; zc_notify(); }
 
+/* radio is not decoded to sound yet: report "unknown" so the page shows the stream arriving instead */
+static float get_level(void) { return s_radio_on ? 1.0f : audio_src_peak_dbfs(); }
+
 static const zc_platform_t s_pf = {
     .get_state = get_state, .set_volume = set_volume, .set_mute = set_mute, .set_room_on = set_room_on,
     .apply_settings = apply_settings, .bt_pair = bt_pair,
     .radio_start = radio_start, .radio_audio = radio_audio, .radio_stop = radio_stop,
+    .get_level = get_level,
 };
 
 uint32_t net_audio_rate(void) { return s_rate_at_boot ? s_rate_at_boot : 48000; }

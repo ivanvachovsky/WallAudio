@@ -39,6 +39,7 @@ typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames
 void      audio_set_net_source(audio_src_fn fn);   /* hz <= 0 stops the tone */
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
+float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
 
 /* leds.c — 28 WS2812B */

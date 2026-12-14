@@ -69,6 +69,9 @@ typedef struct {
     void (*radio_start)(zc_codec_t codec, uint32_t kbps);
     void (*radio_audio)(const uint8_t *data, size_t len);
     void (*radio_stop)(void);
+    /* Optional: loudness of what the speakers get right now, dB below full scale (about -120 for
+       silence); return a value above 0 when the box cannot measure it. Polled ~8 times a second. */
+    float (*get_level)(void);
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;
