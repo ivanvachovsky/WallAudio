@@ -388,6 +388,18 @@ static esp_err_t h_update(httpd_req_t *r)
     return ESP_OK;
 }
 
+static esp_err_t h_log(httpd_req_t *r)
+{
+    char *b = malloc(12288);
+    if (!b) return httpd_resp_send_500(r);
+    size_t n = zc_log_copy(b, 12288);
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_send(r, b, n);
+    free(b);
+    return e;
+}
+
 static esp_err_t h_reboot(httpd_req_t *r) { send_ok(r); restart_soon(); return ESP_OK; }
 
 void zc_web_start(void)
@@ -411,6 +423,7 @@ void zc_web_start(void)
         { "/api/wifi", HTTP_POST, h_wifi, NULL },
         { "/api/update", HTTP_POST, h_update, NULL },
         { "/api/reboot", HTTP_POST, h_reboot, NULL },
+        { "/api/log", HTTP_GET, h_log, NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);

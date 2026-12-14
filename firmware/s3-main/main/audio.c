@@ -23,6 +23,8 @@ static volatile bool s_mute;
 static volatile bool s_bt_on;
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak;
+static volatile audio_src_fn s_net;
+void audio_set_net_source(audio_src_fn fn) { s_net = fn; }
 
 #define BLOCK_MS 5
 
@@ -39,6 +41,7 @@ static void audio_task(void *arg)
     const size_t frames = s_rate * BLOCK_MS / 1000;
     int32_t *rx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     int32_t *tx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    float *net = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0;
     int pk_blocks = 0;
     for (;;) {
@@ -50,6 +53,8 @@ static void audio_task(void *arg)
         const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
         const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
         const bool bt = s_bt_on;
+        audio_src_fn nf = s_net;
+        size_t net_n = nf ? nf(net, frames) : 0;          /* music from the server (resampled to our rate) */
         for (size_t i = 0; i < frames; i++) {
             float l = 0, r = 0;
             if (bt) {
@@ -58,6 +63,7 @@ static void audio_task(void *arg)
                 float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r);
                 if (a > bt_pk) bt_pk = a;
             }
+            if (i < net_n) { l += net[2 * i]; r += net[2 * i + 1]; }
             if (tone_amp > 0) {
                 float s = tone_amp * sinf(phase);
                 phase += dphi;

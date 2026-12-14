@@ -34,7 +34,9 @@ void      audio_set_max_volume(int pct); /* speaker-protection ceiling */
 int       audio_get_volume(void);
 void      audio_set_mute(bool mute);
 bool      audio_get_mute(void);
-void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
+void      audio_tone(float hz, float dbfs);
+typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames stereo float frames, returns how many */
+void      audio_set_net_source(audio_src_fn fn);   /* hz <= 0 stops the tone */
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
 float     audio_bt_in_peak_dbfs(void);
@@ -101,4 +103,10 @@ void        btlink_set_name(const char *name);   /* "Zumungo Kitchen" */
 /* net.c — Wi-Fi, settings page, home server, radio (zcore) */
 void        net_start(void);
 uint32_t    net_audio_rate(void);
-void        net_volume_changed(void);         /* remember the volume a few seconds after the last change */
+void        net_volume_changed(void);
+
+/* slim.c — Squeezebox player for Music Assistant */
+esp_err_t   slim_init(uint32_t out_rate);
+bool        slim_playing(void);
+bool        slim_connected(void);
+void        slim_pause(void);         /* remember the volume a few seconds after the last change */

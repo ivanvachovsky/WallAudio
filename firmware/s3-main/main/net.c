@@ -29,7 +29,7 @@ static void get_state(zc_state_t *s)
     s->volume = audio_get_volume();
     s->muted = audio_get_mute();
     s->room_on = amp_state() != AMP_OFF;
-    s->source = s_radio_on ? "radio" : b.streaming ? "bluetooth" : "idle";
+    s->source = s_radio_on ? "radio" : slim_playing() ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
     if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
     s->has_power = true;
     s->supply_v = p.pvdd_v; s->current_a = p.current_a; s->amp_temp_c = p.amp_temp_c;
@@ -91,7 +91,7 @@ static void apply_settings(const zc_settings_t *c)
     }
 }
 
-static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; zc_notify(); }
+static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); zc_notify(); }
 static void radio_audio(const uint8_t *d, size_t n) { /* decoder: next step */ }
 static void radio_stop(void) { s_radio_on = false; zc_notify(); }
 

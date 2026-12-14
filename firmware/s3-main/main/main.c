@@ -274,6 +274,7 @@ void app_main(void)
     ESP_ERROR_CHECK(leds_init());
     net_start();                                     /* settings, Wi-Fi, settings page, home server */
     ESP_ERROR_CHECK(audio_init(net_audio_rate()));   /* clocks must run before the Bluetooth chip streams */
+    if (slim_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "music server player not started");
     ESP_ERROR_CHECK(sensors_init());
     mic_power(false);                                /* no voice pipeline yet: mics off */
     ESP_ERROR_CHECK(keys_init(on_key));

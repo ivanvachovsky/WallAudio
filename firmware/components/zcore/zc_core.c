@@ -7,6 +7,8 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
+#include <stdarg.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -29,6 +31,42 @@ const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS] = {
 static zc_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static const zc_platform_t *s_pf;
+
+/* ---------- recent log lines, readable from the settings page (/api/log) for remote diagnosis ---------- */
+#define LOG_RING 12288
+static char *s_log;
+static volatile size_t s_log_head;               /* total bytes ever written */
+static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
+static vprintf_like_t s_prev_vprintf;
+
+static int log_hook(const char *fmt, va_list ap)
+{
+    va_list ap2;
+    va_copy(ap2, ap);
+    char line[256];
+    int n = vsnprintf(line, sizeof(line), fmt, ap2);
+    va_end(ap2);
+    if (s_log && n > 0) {
+        if (n > (int)sizeof(line) - 1) n = sizeof(line) - 1;
+        portENTER_CRITICAL(&s_log_mux);
+        for (int i = 0; i < n; i++) s_log[(s_log_head + i) % LOG_RING] = line[i];
+        s_log_head += n;
+        portEXIT_CRITICAL(&s_log_mux);
+    }
+    return s_prev_vprintf ? s_prev_vprintf(fmt, ap) : vprintf(fmt, ap);
+}
+
+size_t zc_log_copy(char *out, size_t cap)
+{
+    if (!s_log || !cap) return 0;
+    portENTER_CRITICAL(&s_log_mux);
+    size_t head = s_log_head, n = head < LOG_RING ? head : LOG_RING;
+    if (n > cap) n = cap;
+    size_t start = head - n;
+    for (size_t i = 0; i < n; i++) out[i] = s_log[(start + i) % LOG_RING];
+    portEXIT_CRITICAL(&s_log_mux);
+    return n;
+}
 static const char *s_product;
 
 typedef struct { uint32_t ver; zc_settings_t s; } stored_t;
@@ -171,6 +209,9 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product)
 {
     s_pf = platform;
     s_product = product;
+    s_log = heap_caps_malloc(LOG_RING, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_log) s_log = malloc(LOG_RING);
+    s_prev_vprintf = esp_log_set_vprintf(log_hook);
     s_lock = xSemaphoreCreateMutex();
     load();
     if (s_pf && s_pf->apply_settings) s_pf->apply_settings(&s_cfg);

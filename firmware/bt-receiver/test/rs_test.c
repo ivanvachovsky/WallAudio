@@ -1,5 +1,5 @@
 /* PC test for the resampler: a sine through 44.1->48 and 48->96 with trim; reports THD+N and
-   passband/stopband response. Build: gcc -O2 -I../main rs_test.c ../main/resampler.c -lm */
+   passband/stopband response. Build: gcc -O2 -I../../components/zresample/include rs_test.c ../../components/zresample/resampler.c -lm */
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
