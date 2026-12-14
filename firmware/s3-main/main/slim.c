@@ -644,7 +644,7 @@ esp_err_t slim_init(uint32_t out_rate)
     s_ring.head = 0; s_ring.base = RS_HIST;
     s_tx = xSemaphoreCreateMutex();
     rs_init();
-    audio_set_net_source(render);
+    audio_add_source(render);
     xTaskCreatePinnedToCore(stream_task, "slim_rx", 6144, NULL, 8, &s_stream_task, 0);
     xTaskCreatePinnedToCore(ctl_task, "slim", 6144, NULL, 7, &s_ctl_task, 0);
     return ESP_OK;

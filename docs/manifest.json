@@ -1,6 +1,6 @@
 {
   "name": "Zumungo Streamer-Amp",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "builds": [
     {
       "chipFamily": "ESP32-S3",

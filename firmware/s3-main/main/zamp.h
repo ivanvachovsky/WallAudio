@@ -34,9 +34,9 @@ void      audio_set_max_volume(int pct); /* speaker-protection ceiling */
 int       audio_get_volume(void);
 void      audio_set_mute(bool mute);
 bool      audio_get_mute(void);
-void      audio_tone(float hz, float dbfs);
+void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
 typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames stereo float frames, returns how many */
-void      audio_set_net_source(audio_src_fn fn);   /* hz <= 0 stops the tone */
+void      audio_add_source(audio_src_fn fn);  /* up to 3 network sources, mixed */
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
@@ -105,6 +105,13 @@ void        btlink_set_name(const char *name);   /* "Zumungo Kitchen" */
 void        net_start(void);
 uint32_t    net_audio_rate(void);
 void        net_volume_changed(void);
+
+/* radioplay.c — decodes internet radio (MP3, AAC, HE-AAC) and plays it */
+esp_err_t   radioplay_init(uint32_t out_rate);
+void        radioplay_start(int codec);         /* zc_codec_t */
+void        radioplay_feed(const uint8_t *d, size_t n);
+void        radioplay_stop(void);
+float       radioplay_level_dbfs(void);
 
 /* slim.c — Squeezebox player for Music Assistant */
 esp_err_t   slim_init(uint32_t out_rate);

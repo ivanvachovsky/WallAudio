@@ -23,8 +23,9 @@ static volatile bool s_mute;
 static volatile bool s_bt_on;
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
-static volatile audio_src_fn s_net;
-void audio_set_net_source(audio_src_fn fn) { s_net = fn; }
+#define MAX_SRC 3
+static volatile audio_src_fn s_src[MAX_SRC];
+void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
 
 #define BLOCK_MS 5
 
@@ -42,6 +43,7 @@ static void audio_task(void *arg)
     int32_t *rx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     int32_t *tx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     float *net = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
+    float *tmp = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     for (;;) {
@@ -53,8 +55,16 @@ static void audio_task(void *arg)
         const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
         const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
         const bool bt = s_bt_on;
-        audio_src_fn nf = s_net;
-        size_t net_n = nf ? nf(net, frames) : 0;          /* music from the server (resampled to our rate) */
+        /* network sources (music server, internet radio), already resampled to our rate */
+        size_t net_n = 0;
+        for (int k = 0; k < MAX_SRC; k++) {
+            audio_src_fn f = s_src[k];
+            if (!f) continue;
+            size_t n = f(tmp, frames);
+            if (!n) continue;
+            if (!net_n) { memcpy(net, tmp, n * 2 * sizeof(float)); net_n = n; }
+            else { for (size_t i = 0; i < n * 2; i++) net[i] += tmp[i]; if (n > net_n) { for (size_t i = net_n * 2; i < n * 2; i++) net[i] = tmp[i]; net_n = n; } }
+        }
         for (size_t i = 0; i < frames; i++) {
             float l = 0, r = 0;
             if (bt) {

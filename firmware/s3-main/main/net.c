@@ -2,8 +2,6 @@
  * Joins the box to the network side (zcore): Wi-Fi, settings page, Home Assistant, internet radio.
  * This file is the bridge: it gives zcore the box's real readings and carries its commands to the
  * amplifier, audio path, Bluetooth chip and lights.
- * Stage 2a: radio streams are received and measured; decoding them to sound comes with the
- * decoders in the next step.
  */
 #include <string.h>
 #include "zamp.h"
@@ -91,12 +89,11 @@ static void apply_settings(const zc_settings_t *c)
     }
 }
 
-static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); zc_notify(); }
-static void radio_audio(const uint8_t *d, size_t n) { /* decoder: next step */ }
-static void radio_stop(void) { s_radio_on = false; zc_notify(); }
+static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); radioplay_start(codec); zc_notify(); }
+static void radio_audio(const uint8_t *d, size_t n) { radioplay_feed(d, n); }
+static void radio_stop(void) { radioplay_stop(); s_radio_on = false; zc_notify(); }
 
-/* radio is not decoded to sound yet: report "unknown" so the page shows the stream arriving instead */
-static float get_level(void) { return s_radio_on ? 1.0f : audio_src_peak_dbfs(); }
+static float get_level(void) { return audio_src_peak_dbfs(); }
 
 static const zc_platform_t s_pf = {
     .get_state = get_state, .set_volume = set_volume, .set_mute = set_mute, .set_room_on = set_room_on,
