@@ -40,7 +40,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
   -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(4.166% - 2px),transparent calc(4.166% - 2px) 4.166%);
   mask:repeating-linear-gradient(90deg,#000 0 calc(4.166% - 2px),transparent calc(4.166% - 2px) 4.166%)}
 .mpeak{position:absolute;top:0;bottom:0;width:3px;left:0;background:#e9ecef;opacity:0;border-radius:2px}
-.meter.flow .mfill{width:100%!important;opacity:.55;background:linear-gradient(90deg,transparent,#4ea3ff,transparent);background-size:40% 100%;
+.meter.flow .mfill{width:100%!important;opacity:1;background:linear-gradient(90deg,transparent,#7cc0ff 35%,#4ea3ff 50%,#7cc0ff 65%,transparent);background-size:45% 100%;
   background-repeat:no-repeat;animation:flow 1.4s linear infinite}
 @keyframes flow{from{background-position:-40% 0}to{background-position:140% 0}}
 .big{font-size:34px;font-weight:700;min-width:64px;text-align:right}
@@ -199,7 +199,9 @@ function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f
 async function loadSettings(){C=await api('/api/settings');drawSettings()}
 async function loadState(){try{S=await api('/api/state');drawState()}catch(e){$('wifipill').textContent='offline';$('wifipill').className='pill warn'}}
 
+let pageFw=null;
 function drawState(){
+  if(pageFw===null)pageFw=S.firmware; else if(S.firmware&&S.firmware!==pageFw){location.reload();return}
   if(S.wifi.state==='setup'&&!$('app').dataset.forced){$('setup').classList.remove('hide');$('app').classList.add('hide');
     if(!window._scanned){window._scanned=1;scan('s_nets','s_scanmsg','s_ssid')}return}
   $('setup').classList.add('hide');$('app').classList.remove('hide');
