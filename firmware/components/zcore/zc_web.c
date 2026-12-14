@@ -405,6 +405,23 @@ static esp_err_t h_log(httpd_req_t *r)
 }
 
 /* small and fast: the page polls it several times a second for its level meter */
+/* CPU use per task since the last call, for diagnosing audio dropouts */
+static esp_err_t h_tasks(httpd_req_t *r)
+{
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    char *b = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    if (!b) return httpd_resp_send_500(r);
+    vTaskGetRunTimeStats(b);
+    httpd_resp_set_type(r, "text/plain");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_sendstr(r, b);
+    free(b);
+    return e;
+#else
+    return httpd_resp_sendstr(r, "run-time stats are off in this build");
+#endif
+}
+
 static esp_err_t h_level(httpd_req_t *r)
 {
     const zc_platform_t *pf = zc_platform();
@@ -451,6 +468,7 @@ void zc_web_start(void)
         { .uri = "/api/reboot", .method = HTTP_POST, .handler = h_reboot, .user_ctx = NULL },
         { .uri = "/api/log", .method = HTTP_GET, .handler = h_log, .user_ctx = NULL },
         { .uri = "/api/level", .method = HTTP_GET, .handler = h_level, .user_ctx = NULL },
+        { .uri = "/api/tasks", .method = HTTP_GET, .handler = h_tasks, .user_ctx = NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);
