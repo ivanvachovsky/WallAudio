@@ -26,6 +26,7 @@
 #include "esp_avrc_api.h"
 #include "driver/uart.h"
 #include "driver/i2s_std.h"
+#include "freertos/semphr.h"
 #include "zlink.h"
 #include "resampler.h"
 
@@ -370,10 +371,14 @@ static volatile uint32_t s_dma_frames;
 static bool s_clock_wild;
 static volatile uint32_t s_rs_us;           /* resampler time for the last 5 ms block */                   /* clock far above the expected rate: noise */      /* frames the S3's clock actually shifted out */
 
+static SemaphoreHandle_t s_sent;            /* one count per DMA buffer the S3's clock has sent */
+
 static bool IRAM_ATTR on_sent(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
 {
     s_dma_frames += e->size / (2 * sizeof(int32_t));
-    return false;
+    BaseType_t woke = pdFALSE;
+    xSemaphoreGiveFromISR(s_sent, &woke);
+    return woke == pdTRUE;
 }
 
 __attribute__((unused)) static void i2s_start(uint32_t rate)
@@ -390,6 +395,7 @@ __attribute__((unused)) static void i2s_start(uint32_t rate)
                       .dout = PIN_I2S_DOUT, .din = I2S_GPIO_UNUSED },
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &sc));
+    if (!s_sent) s_sent = xSemaphoreCreateCounting(8, 0);
     i2s_event_callbacks_t cb = { .on_sent = on_sent };
     ESP_ERROR_CHECK(i2s_channel_register_event_callback(s_tx, &cb, NULL));
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
@@ -472,6 +478,10 @@ __attribute__((unused)) static void audio_task(void *arg)
             }
             if (s_clock_wild) vTaskDelay(1);
         }
+        /* Pace the loop by what the DMA has really sent: the write alone does not always wait on this
+           chip, and a loop that never waits starves the link task. One take per 240-frame DMA buffer;
+           when we are behind, the counts are already there and we catch up at once. */
+        for (size_t k = n / 240 ? n / 240 : 1; k; k--) xSemaphoreTake(s_sent, pdMS_TO_TICKS(50));
         {
             static uint32_t f0; static int64_t t0, last_warn;
             int64_t t = esp_timer_get_time();
