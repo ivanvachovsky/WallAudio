@@ -366,6 +366,13 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
 
 /* ================= I2S output (S3 is the clock master) ================= */
 static i2s_chan_handle_t s_tx;
+static volatile uint32_t s_dma_frames;      /* frames the S3's clock actually shifted out */
+
+static bool IRAM_ATTR on_sent(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
+{
+    s_dma_frames += e->size / (2 * sizeof(int32_t));
+    return false;
+}
 
 __attribute__((unused)) static void i2s_start(uint32_t rate)
 {
@@ -381,6 +388,8 @@ __attribute__((unused)) static void i2s_start(uint32_t rate)
                       .dout = PIN_I2S_DOUT, .din = I2S_GPIO_UNUSED },
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &sc));
+    i2s_event_callbacks_t cb = { .on_sent = on_sent };
+    ESP_ERROR_CHECK(i2s_channel_register_event_callback(s_tx, &cb, NULL));
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
 }
 
@@ -439,23 +448,30 @@ __attribute__((unused)) static void audio_task(void *arg)
         if (i2s_channel_write(s_tx, out, n * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(50)) != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(5));     /* S3 not clocking yet */
         }
-        /* The S3's bit clock paces this loop: each write should wait for the DMA. If it returns at
-           once again and again, the clock input is wrong (noise on a loose wire): never let that
-           starve the link task, and say what rate actually arrives. */
-        if (esp_timer_get_time() - w0 < 300) vTaskDelay(1);
+        /* The S3's bit clock paces this loop: once the DMA is full, each write waits for it. Many
+           instant writes in a row mean the clock input is wrong (noise on a loose wire): then give
+           way so the link task never starves. The rate is measured from the DMA itself. */
         {
-            static uint32_t frames; static int64_t t0, last_warn;
-            frames += wr / (2 * sizeof(int32_t));
+            static int fast;
+            if (esp_timer_get_time() - w0 < 300) { if (++fast > 8) vTaskDelay(1); } else fast = 0;
+        }
+        {
+            static uint32_t f0; static int64_t t0, last_warn;
             int64_t t = esp_timer_get_time();
-            if (!t0) t0 = t;
+            if (!t0) { t0 = t; f0 = s_dma_frames; }
             if (t - t0 >= 2000000) {
-                uint32_t fps = (uint32_t)((uint64_t)frames * 1000000 / (uint64_t)(t - t0));
-                if ((fps > out_rate + out_rate / 20 || (fps && fps < out_rate - out_rate / 20)) && t - last_warn > 10000000) {
+                uint32_t f = s_dma_frames;
+                uint32_t fps = (uint32_t)((uint64_t)(f - f0) * 1000000 / (uint64_t)(t - t0));
+                if ((fps > out_rate + out_rate / 20 || fps < out_rate - out_rate / 20) && t - last_warn > 10000000) {
                     last_warn = t;
-                    ESP_LOGW(TAG, "clock from the S3 runs at %lu frames/s, expected %lu: check the BCK and WS wires",
-                             (unsigned long)fps, (unsigned long)out_rate);
+                    if (fps) ESP_LOGW(TAG, "clock from the S3 runs at %lu frames/s, expected %lu: check the BCK and WS wires",
+                                      (unsigned long)fps, (unsigned long)out_rate);
+                    else ESP_LOGW(TAG, "no clock from the S3: check the BCK and WS wires");
+                } else if (t - last_warn > 30000000) {
+                    last_warn = t;
+                    ESP_LOGI(TAG, "clock from the S3: %lu frames/s (good)", (unsigned long)fps);
                 }
-                frames = 0; t0 = t;
+                f0 = f; t0 = t;
             }
         }
 
