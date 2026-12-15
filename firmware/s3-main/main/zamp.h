@@ -47,6 +47,7 @@ float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the 
 void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, peak L, peak R */
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
+void      audio_bt_raw(uint32_t out[8]);
 
 /* leds.c — 28 WS2812B */
 esp_err_t leds_init(void);

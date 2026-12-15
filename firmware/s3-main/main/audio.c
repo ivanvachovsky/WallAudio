@@ -22,6 +22,7 @@ static volatile int s_vol_pct = 25;
 static volatile bool s_mute;
 static volatile int s_balance;              /* -100 left only .. +100 right only */
 static volatile bool s_bt_on;
+static uint32_t s_bt_raw[8];
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
 static volatile float s_src_lv[4];          /* before volume: mean-square L, R, peak L, R (linear) */
@@ -64,6 +65,7 @@ static void audio_task(void *arg)
         const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
         const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
         const bool bt = s_bt_on;
+        if (bt) memcpy(s_bt_raw, rx, sizeof(s_bt_raw));
         /* network sources (music server, internet radio), already resampled to our rate */
         size_t net_n = 0;
         for (int k = 0; k < MAX_SRC; k++) {
@@ -154,6 +156,7 @@ void audio_set_mute(bool m) { s_mute = m; }
 void audio_set_balance(int b) { s_balance = b < -100 ? -100 : b > 100 ? 100 : b; }
 bool audio_get_mute(void) { return s_mute; }
 void audio_bt_enable(bool on) { s_bt_on = on; }
+void audio_bt_raw(uint32_t out[8]) { memcpy(out, s_bt_raw, sizeof(s_bt_raw)); }
 
 void audio_tone(float hz, float dbfs)
 {

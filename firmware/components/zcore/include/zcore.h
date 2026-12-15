@@ -58,6 +58,8 @@ typedef struct {
     bool  has_sensors; float lux, temp_c, rh; bool presence;
     bool  bt_connected, bt_pairing; char bt_peer[48];
     char  bt_chip_fw[33], bt_stored_fw[33];
+    uint32_t bt_underruns, bt_overruns; int32_t bt_ppm; uint16_t bt_fill_pct; float bt_in_db;
+    uint32_t bt_raw[8];                         /* first 4 frames of the last block from the chip (test) */
     uint32_t bt_bytes_rx, bt_frames_bad;      /* link health */   /* Bluetooth chip: running and stored firmware; empty = no such chip */
     bool  mic_on;
 } zc_state_t;

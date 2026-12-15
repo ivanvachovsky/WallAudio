@@ -42,6 +42,9 @@ static void get_state(zc_state_t *s)
     strlcpy(s->bt_chip_fw, b.alive ? b.version : "not answering", sizeof(s->bt_chip_fw));
     strlcpy(s->bt_stored_fw, btlink_embedded_version(), sizeof(s->bt_stored_fw));
     s->bt_bytes_rx = b.bytes_rx; s->bt_frames_bad = b.frames_bad;
+    s->bt_underruns = b.underruns; s->bt_overruns = b.overruns; s->bt_ppm = b.ppm; s->bt_fill_pct = b.fill_pct;
+    s->bt_in_db = audio_bt_in_peak_dbfs();
+    audio_bt_raw(s->bt_raw);
     s->mic_on = mic_is_on();
 }
 

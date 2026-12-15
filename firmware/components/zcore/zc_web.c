@@ -167,6 +167,13 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(b, "stored_fw", st.bt_stored_fw);
     cJSON_AddNumberToObject(b, "bytes_rx", st.bt_bytes_rx);
     cJSON_AddNumberToObject(b, "frames_bad", st.bt_frames_bad);
+    cJSON_AddNumberToObject(b, "underruns", st.bt_underruns);
+    cJSON_AddNumberToObject(b, "overruns", st.bt_overruns);
+    cJSON_AddNumberToObject(b, "ppm", st.bt_ppm);
+    cJSON_AddNumberToObject(b, "fill_pct", st.bt_fill_pct);
+    cJSON_AddNumberToObject(b, "in_peak_db", st.bt_in_db);
+    { char hx[8 * 9 + 1]; for (int i = 0; i < 8; i++) snprintf(hx + 9 * i, 10, "%08lx ", (unsigned long)st.bt_raw[i]);
+      cJSON_AddStringToObject(b, "raw", hx); }
     cJSON_AddBoolToObject(j, "mic_on", st.mic_on);
     cJSON *ra = cJSON_AddObjectToObject(j, "radio");
     cJSON_AddBoolToObject(ra, "playing", rs->playing);
