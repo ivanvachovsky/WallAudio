@@ -1,24 +1,26 @@
 {
   "name": "Zumungo Streamer-Amp",
-  "version": "0.5.8",
+  "version": "0.6.0",
+  "bt_version": "0.1.0-bringup",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        {
-          "path": "firmware/zumungo-streamer-s3.bin",
-          "offset": 0
-        }
+        { "path": "firmware/s3-bootloader.bin", "offset": 0 },
+        { "path": "firmware/s3-partitions.bin", "offset": 32768 },
+        { "path": "firmware/s3-otadata.bin", "offset": 61440 },
+        { "path": "firmware/zumungo-streamer-s3-update.bin", "offset": 131072 },
+        { "path": "firmware/zumungo-bt.bin", "offset": 12779520 }
       ]
     },
     {
       "chipFamily": "ESP32",
-      "parts": [
-        {
-          "path": "firmware/zumungo-wifi-test-esp32.bin",
-          "offset": 0
-        }
-      ]
+      "parts": [ { "path": "firmware/zumungo-wifi-test-esp32.bin", "offset": 0 } ]
+    },
+    {
+      "chipFamily": "ESP32",
+      "role": "bt-test",
+      "parts": [ { "path": "firmware/zumungo-bt-test-esp32.bin", "offset": 0 } ]
     }
   ]
 }

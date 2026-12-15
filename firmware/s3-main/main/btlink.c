@@ -1,8 +1,10 @@
 /*
  * Link to the Bluetooth ESP32 over UART2 (zlink frames), plus its firmware updater.
- * The Bluetooth chip's firmware is embedded in this image (bt_boot.bin, bt_ptab.bin, bt_app.bin).
- * At start-up we ask for its version; if it is missing or different we flash it through its ROM
- * bootloader (EN + IO0 driven by the S3) using Espressif's esp-serial-flasher.
+ * The Bluetooth chip's firmware is stored in the S3's own "btfw" flash partition as one package
+ * (tools/make_bt_package.py: header + bootloader + partition table + app), not inside the S3's
+ * program, so it costs no RAM and updates on its own. At start-up, and whenever a new package is
+ * stored, we ask the chip for its version; if it differs we flash it through its ROM bootloader
+ * (EN + IO0 driven by the S3) using Espressif's esp-serial-flasher.
  */
 #include <string.h>
 #include "zamp.h"
@@ -19,15 +21,26 @@
 #include "esp_log.h"
 #include "esp32_port.h"
 #include "esp_loader.h"
+#include "esp_partition.h"
+#include "esp_rom_crc.h"
 
 static const char *TAG = "btlink";
 
-extern const uint8_t bt_boot_start[] asm("_binary_bt_boot_bin_start");
-extern const uint8_t bt_boot_end[]   asm("_binary_bt_boot_bin_end");
-extern const uint8_t bt_ptab_start[] asm("_binary_bt_ptab_bin_start");
-extern const uint8_t bt_ptab_end[]   asm("_binary_bt_ptab_bin_end");
-extern const uint8_t bt_app_start[]  asm("_binary_bt_app_bin_start");
-extern const uint8_t bt_app_end[]    asm("_binary_bt_app_bin_end");
+/* package header in the "btfw" partition */
+typedef struct __attribute__((packed)) {
+    char     magic[4];               /* "ZBTF" */
+    uint32_t hdr_ver;                /* 1 */
+    char     version[32];
+    uint32_t boot_len, ptab_len, app_len;
+    uint32_t crc32;                  /* of boot + ptab + app */
+    uint8_t  reserved[8];
+} btpkg_t;
+_Static_assert(sizeof(btpkg_t) == 64, "package header");
+
+static const esp_partition_t *s_part;
+static btpkg_t s_pkg;
+static volatile bool s_pkg_ok;
+static TaskHandle_t s_upd_task;
 
 static bt_status_t s_st;
 static SemaphoreHandle_t s_lock;       /* protects s_st and UART writes */
@@ -38,17 +51,40 @@ static bt_event_cb_t s_cb;
 static char s_name[48];
 static uint32_t s_rate;
 
-/* ---------- embedded image ---------- */
-const char *btlink_embedded_version(void)
+/* ---------- stored package ---------- */
+/* Reads and checks the package; true if it is complete and intact. */
+static bool pkg_load(void)
 {
-    static char v[33];
-    /* esp_app_desc_t sits right after the image header (24 B) and first segment header (8 B);
-       its version string starts 16 B into it. */
-    const uint8_t *d = bt_app_start + 32;
-    if ((bt_app_end - bt_app_start) < 96 || *(const uint32_t *)d != 0xABCD5432) return "?";
-    memcpy(v, d + 16, 32); v[32] = 0;
-    return v;
+    s_pkg_ok = false;
+    if (!s_part) s_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "btfw");
+    if (!s_part) { ESP_LOGW(TAG, "no btfw partition: install once from the web page to add it"); return false; }
+    btpkg_t h;
+    if (esp_partition_read(s_part, 0, &h, sizeof(h)) != ESP_OK || memcmp(h.magic, "ZBTF", 4) || h.hdr_ver != 1) {
+        ESP_LOGW(TAG, "no Bluetooth firmware stored yet");
+        return false;
+    }
+    size_t total = (size_t)h.boot_len + h.ptab_len + h.app_len;
+    if (!h.boot_len || !h.ptab_len || !h.app_len || sizeof(h) + total > s_part->size) {
+        ESP_LOGE(TAG, "stored Bluetooth firmware has a bad header");
+        return false;
+    }
+    static uint8_t buf[1024];
+    uint32_t crc = 0;
+    for (size_t off = 0; off < total; ) {
+        size_t k = total - off < sizeof(buf) ? total - off : sizeof(buf);
+        if (esp_partition_read(s_part, sizeof(h) + off, buf, k) != ESP_OK) return false;
+        crc = esp_rom_crc32_le(crc, buf, k);
+        off += k;
+    }
+    if (crc != h.crc32) { ESP_LOGE(TAG, "stored Bluetooth firmware is damaged (checksum)"); return false; }
+    h.version[31] = 0;
+    s_pkg = h;
+    s_pkg_ok = true;
+    ESP_LOGI(TAG, "stored Bluetooth firmware %s, %u bytes", s_pkg.version, (unsigned)total);
+    return true;
 }
+
+const char *btlink_embedded_version(void) { return s_pkg_ok ? s_pkg.version : "none"; }
 
 /* ---------- link ---------- */
 static void send(uint8_t type, const void *p, size_t n)
@@ -166,7 +202,8 @@ void btlink_reset(void)
 }
 
 /* ---------- flashing ---------- */
-static esp_loader_error_t write_region(esp_loader_t *ld, const uint8_t *bin, size_t size, uint32_t addr)
+/* copies one image from the stored package (at pkg_off) to the chip's flash at addr */
+static esp_loader_error_t write_region(esp_loader_t *ld, size_t pkg_off, size_t size, uint32_t addr)
 {
     static uint8_t block[1024];
     esp_loader_flash_cfg_t fc = { .offset = addr, .image_size = size, .block_size = sizeof(block) };
@@ -175,7 +212,7 @@ static esp_loader_error_t write_region(esp_loader_t *ld, const uint8_t *bin, siz
     size_t done = 0;
     while (done < size) {
         size_t k = size - done < sizeof(block) ? size - done : sizeof(block);
-        memcpy(block, bin + done, k);
+        if (esp_partition_read(s_part, pkg_off + done, block, k) != ESP_OK) return ESP_LOADER_ERROR_FAIL;
         e = esp_loader_flash_write(ld, &fc, block, k);
         if (e != ESP_LOADER_SUCCESS) return e;
         done += k;
@@ -185,6 +222,7 @@ static esp_loader_error_t write_region(esp_loader_t *ld, const uint8_t *bin, siz
 
 esp_err_t btlink_flash(void)
 {
+    if (!s_pkg_ok) { ESP_LOGW(TAG, "no Bluetooth firmware stored: nothing to install"); return ESP_ERR_NOT_FOUND; }
     ESP_LOGW(TAG, "flashing Bluetooth chip with %s ...", btlink_embedded_version());
     uart_close();
     esp_loader_t ld;
@@ -203,9 +241,12 @@ esp_err_t btlink_flash(void)
         esp_loader_error_t e = esp_loader_connect(&ld, &ca);
         if (e == ESP_LOADER_SUCCESS) {
             esp_loader_change_transmission_rate(&ld, 460800);
-            e = write_region(&ld, bt_boot_start, bt_boot_end - bt_boot_start, 0x1000);
-            if (e == ESP_LOADER_SUCCESS) e = write_region(&ld, bt_ptab_start, bt_ptab_end - bt_ptab_start, 0x8000);
-            if (e == ESP_LOADER_SUCCESS) e = write_region(&ld, bt_app_start, bt_app_end - bt_app_start, 0x10000);
+            size_t o = sizeof(btpkg_t);
+            e = write_region(&ld, o, s_pkg.boot_len, 0x1000);
+            o += s_pkg.boot_len;
+            if (e == ESP_LOADER_SUCCESS) e = write_region(&ld, o, s_pkg.ptab_len, 0x8000);
+            o += s_pkg.ptab_len;
+            if (e == ESP_LOADER_SUCCESS) e = write_region(&ld, o, s_pkg.app_len, 0x10000);
             if (e == ESP_LOADER_SUCCESS) { res = ESP_OK; ESP_LOGW(TAG, "Bluetooth chip flashed and verified"); }
             else ESP_LOGE(TAG, "Bluetooth chip flash failed (error %d)", e);
             esp_loader_reset_target(&ld);
@@ -225,10 +266,13 @@ esp_err_t btlink_flash(void)
     return res;
 }
 
-/* Checks the chip's version once after boot and updates it if needed. */
+/* Checks the chip's version after boot, and again whenever a new package is stored
+   (btlink_package_stored), and updates the chip if it differs. */
 static void updater_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(3000));                 /* give it time to boot and answer */
+    for (;;) {
+    if (!pkg_load()) goto wait;
     for (int attempt = 0; attempt < 3; attempt++) {
         bt_status_t st;
         btlink_get(&st);
@@ -244,7 +288,15 @@ static void updater_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
-    vTaskDelete(NULL);
+wait:
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);         /* a new package was stored */
+    vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+void btlink_package_stored(void)
+{
+    if (s_upd_task) xTaskNotifyGive(s_upd_task);
 }
 
 esp_err_t btlink_init(const char *name, uint32_t rate, bt_event_cb_t cb)
@@ -260,7 +312,7 @@ esp_err_t btlink_init(const char *name, uint32_t rate, bt_event_cb_t cb)
     btlink_reset();
     ESP_RETURN_ON_ERROR(uart_open(), TAG, "uart");
     xTaskCreatePinnedToCore(rx_task, "btlink", 4096, NULL, 7, &s_rx_task, 0);
-    xTaskCreatePinnedToCoreWithCaps(updater_task, "btupd", 6144, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM stack: no flash writes here */
+    xTaskCreatePinnedToCoreWithCaps(updater_task, "btupd", 6144, NULL, 5, &s_upd_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM stack: reads flash only */
     return ESP_OK;
 }
 

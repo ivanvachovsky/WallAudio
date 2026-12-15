@@ -18,6 +18,7 @@
 #include "esp_wifi.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -162,6 +163,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddBoolToObject(b, "connected", st.bt_connected);
     cJSON_AddBoolToObject(b, "pairing", st.bt_pairing);
     cJSON_AddStringToObject(b, "phone", st.bt_peer);
+    cJSON_AddStringToObject(b, "chip_fw", st.bt_chip_fw);
+    cJSON_AddStringToObject(b, "stored_fw", st.bt_stored_fw);
     cJSON_AddBoolToObject(j, "mic_on", st.mic_on);
     cJSON *ra = cJSON_AddObjectToObject(j, "radio");
     cJSON_AddBoolToObject(ra, "playing", rs->playing);
@@ -362,29 +365,60 @@ static esp_err_t h_wifi(httpd_req_t *r)
 }
 
 /* ---------- firmware upload ---------- */
+/* A companion-chip package ("ZBTF" header, see tools/make_bt_package.py) goes to the "btfw"
+   partition; the platform checks it and installs it on that chip. */
+static esp_err_t store_companion(httpd_req_t *r, char *buf, int n)
+{
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "btfw");
+    if (!p) return send_err(r, "400 Bad Request", "this box has no place for it yet: install once from the web page");
+    if (r->content_len > (int)p->size) return send_err(r, "400 Bad Request", "file too large");
+    size_t erase = (r->content_len + 4095) & ~4095;
+    ESP_LOGW(TAG, "receiving Bluetooth firmware, %d bytes", r->content_len);
+    if (esp_partition_erase_range(p, 0, erase) != ESP_OK) return send_err(r, "500 Internal Server Error", "erase failed");
+    size_t off = 0;
+    int left = r->content_len;
+    for (;;) {
+        if (esp_partition_write(p, off, buf, n) != ESP_OK) return send_err(r, "500 Internal Server Error", "write failed");
+        off += n; left -= n;
+        if (left <= 0) break;
+        do { n = httpd_req_recv(r, buf, left < 4096 ? left : 4096); } while (n == HTTPD_SOCK_ERR_TIMEOUT);
+        if (n <= 0) return ESP_FAIL;
+    }
+    ESP_LOGW(TAG, "Bluetooth firmware stored");
+    send_ok(r);
+    const zc_platform_t *pf = zc_platform();
+    if (pf && pf->companion_fw_stored) pf->companion_fw_stored();
+    return ESP_OK;
+}
+
 static esp_err_t h_update(httpd_req_t *r)
 {
+    if (r->content_len <= 0) return send_err(r, "400 Bad Request", "empty file");
+    char *buf = malloc(4096);
+    if (!buf) return httpd_resp_send_500(r);
+    int left = r->content_len;
+    int n;
+    do { n = httpd_req_recv(r, buf, left < 4096 ? left : 4096); } while (n == HTTPD_SOCK_ERR_TIMEOUT);
+    if (n <= 0) { free(buf); return ESP_FAIL; }
+    if (n >= 4 && !memcmp(buf, "ZBTF", 4)) {                 /* Bluetooth chip package */
+        esp_err_t e = store_companion(r, buf, n);
+        free(buf);
+        return e;
+    }
+    if ((uint8_t)buf[0] != 0xE9) { free(buf); return send_err(r, "400 Bad Request", "not a firmware file"); }
     const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
-    if (!slot) return send_err(r, "500 Internal Server Error", "no update slot");
-    if (r->content_len <= 0 || r->content_len > slot->size) return send_err(r, "400 Bad Request", "file too large for the slot");
+    if (!slot) { free(buf); return send_err(r, "500 Internal Server Error", "no update slot"); }
+    if (r->content_len > (int)slot->size) { free(buf); return send_err(r, "400 Bad Request", "file too large for the slot"); }
     zc_radio_stop();
     esp_ota_handle_t h;
-    if (esp_ota_begin(slot, r->content_len, &h) != ESP_OK) return send_err(r, "500 Internal Server Error", "could not start");
-    char *buf = malloc(4096);
-    if (!buf) { esp_ota_abort(h); return httpd_resp_send_500(r); }
-    int left = r->content_len;
-    bool first = true;
+    if (esp_ota_begin(slot, r->content_len, &h) != ESP_OK) { free(buf); return send_err(r, "500 Internal Server Error", "could not start"); }
     ESP_LOGW(TAG, "receiving firmware, %d bytes", left);
-    while (left > 0) {
-        int n = httpd_req_recv(r, buf, left < 4096 ? left : 4096);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
-        if (n <= 0) { free(buf); esp_ota_abort(h); return ESP_FAIL; }
-        if (first) {                                          /* refuse a file built for another chip */
-            first = false;
-            if ((uint8_t)buf[0] != 0xE9) { free(buf); esp_ota_abort(h); return send_err(r, "400 Bad Request", "not a firmware file"); }
-        }
+    for (;;) {
         if (esp_ota_write(h, buf, n) != ESP_OK) { free(buf); esp_ota_abort(h); return send_err(r, "500 Internal Server Error", "write failed"); }
         left -= n;
+        if (left <= 0) break;
+        do { n = httpd_req_recv(r, buf, left < 4096 ? left : 4096); } while (n == HTTPD_SOCK_ERR_TIMEOUT);
+        if (n <= 0) { free(buf); esp_ota_abort(h); return ESP_FAIL; }
     }
     free(buf);
     esp_err_t e = esp_ota_end(h);                             /* checks the image and its chip type */

@@ -39,6 +39,8 @@ static void get_state(zc_state_t *s)
     s->bt_connected = b.state == ZL_ST_CONNECTED || b.state == ZL_ST_STREAMING;
     s->bt_pairing = b.state == ZL_ST_PAIRING;
     strlcpy(s->bt_peer, b.peer, sizeof(s->bt_peer));
+    strlcpy(s->bt_chip_fw, b.alive ? b.version : "not answering", sizeof(s->bt_chip_fw));
+    strlcpy(s->bt_stored_fw, btlink_embedded_version(), sizeof(s->bt_stored_fw));
     s->mic_on = mic_is_on();
 }
 
@@ -121,6 +123,7 @@ static const zc_platform_t s_pf = {
     .radio_start = radio_start, .radio_audio = radio_audio, .radio_stop = radio_stop,
     .get_level = get_level,
     .get_levels = get_levels,
+    .companion_fw_stored = btlink_package_stored,
 };
 
 uint32_t net_audio_rate(void) { return s_rate_at_boot ? s_rate_at_boot : 48000; }

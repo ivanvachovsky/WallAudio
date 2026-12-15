@@ -171,7 +171,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
     <button id="join">Join this network</button><div class="msg" id="w_msg"></div>
   </details>
   <details><summary>Firmware update</summary>
-    <p class="sub">Choose the .bin file and press Update. The box restarts; if the new version fails it goes back to the old one by itself.</p>
+    <p class="sub">Choose a .bin file and press Update: the box firmware (the box restarts; if the new version fails it goes back to the old one by itself) or the Bluetooth chip package (installed on the Bluetooth chip, no restart).</p>
     <div class="row"><input type="file" id="fw" accept=".bin"><button id="upd">Update</button></div>
     <div class="msg" id="u_msg"></div>
   </details>
@@ -224,6 +224,7 @@ function drawState(){
   const up=S.uptime_s, ups=up>86400?Math.floor(up/86400)+' d':up>3600?Math.floor(up/3600)+' h':Math.floor(up/60)+' min';
   let info=`<span>Firmware</span><span>${esc(S.firmware)}</span><span>Product</span><span>${esc(S.product)}</span><span>Address</span><span>${esc(w.ip)}</span><span>Wi-Fi</span><span>${esc(w.ssid||'-')} · ch ${w.channel||'-'} · ${esc(w.ap||'')}</span><span>Running for</span><span>${ups}</span><span>Free memory</span><span>${Math.round(S.heap_free/1024)} kB</span>`;
   if(S.power)info+=`<span>Supply</span><span>${S.power.supply_v.toFixed(1)} V · ${S.power.current_a.toFixed(2)} A</span><span>Amplifier</span><span>${esc(S.power.amp)} · ${Math.round(S.power.amp_temp_c)} °C</span>`;
+  if(b.chip_fw)info+=`<span>Bluetooth chip</span><span>${esc(b.chip_fw)}${b.stored_fw&&b.stored_fw!==b.chip_fw?' (stored: '+esc(b.stored_fw)+')':''}</span>`;
   $('info').innerHTML=info;
 }
 
@@ -270,6 +271,22 @@ $('rate').onchange=e=>save({audio_rate:+e.target.value});
 $('roomsave').onclick=async()=>{const v=$('roomname').value.trim();if(!v)return;await save({room:v});loadState()};
 $('mq_save').onclick=async()=>{const u=$('mq_uri').value.trim(),o={mqtt_uri:u?(u.includes('://')?u:'mqtt://'+u):'',mqtt_user:$('mq_user').value.trim()};
   if($('mq_pass').value)o.mqtt_pass=$('mq_pass').value;try{await api('/api/settings',o);msg('mq_msg','Saved. The box connects within a few seconds.',true);$('mq_pass').value='';loadSettings()}catch(e){msg('mq_msg',e.message,false)}};
+/* firmware file: the box firmware restarts the box; a Bluetooth package ("ZBTF") is installed on
+   the Bluetooth chip without a restart */
+$('upd').onclick=async()=>{
+  const f=$('fw').files[0];
+  if(!f){msg('u_msg','Choose a .bin file first',false);return}
+  const data=await f.arrayBuffer();
+  const bt=new TextDecoder().decode(new Uint8Array(data,0,4))==='ZBTF';
+  msg('u_msg',bt?'Sending the Bluetooth firmware…':'Sending the firmware…');
+  try{
+    const r=await fetch('/api/update',{method:'POST',body:data});
+    const t=await r.text(); let j={}; try{j=JSON.parse(t)}catch(e){}
+    if(!r.ok)throw new Error(j.error||t||r.status);
+    if(bt)msg('u_msg','Stored. The Bluetooth chip is being updated (about 30 s); its version shows under Details.');
+    else{msg('u_msg','Installed. The box restarts; this page reloads in 25 s.');setTimeout(()=>location.reload(),25000)}
+  }catch(e){msg('u_msg','Not installed: '+e.message,false)}
+};
 $('reboot').onclick=()=>{if(confirm('Restart the box?'))api('/api/reboot',{})};
 
 // ---- Wi-Fi (both the setup page and the normal page use these) ----

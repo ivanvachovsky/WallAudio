@@ -102,8 +102,9 @@ void        btlink_get(bt_status_t *out);
 void        btlink_pair(uint16_t seconds);
 void        btlink_cmd(uint8_t cmd);
 void        btlink_set_volume(uint8_t v127);
-esp_err_t   btlink_flash(void);            /* write the embedded image to the Bluetooth chip */
-const char *btlink_embedded_version(void);
+esp_err_t   btlink_flash(void);            /* install the stored package on the Bluetooth chip */
+const char *btlink_embedded_version(void);  /* version of the stored package, "none" if there is none */
+void        btlink_package_stored(void);  /* a new package was stored: check the chip again */
 void        btlink_reset(void);
 void        btlink_set_name(const char *name);   /* "Zumungo Kitchen" */
 

@@ -57,6 +57,7 @@ typedef struct {
     bool  has_power;  float supply_v, current_a, amp_temp_c; const char *amp_state;
     bool  has_sensors; float lux, temp_c, rh; bool presence;
     bool  bt_connected, bt_pairing; char bt_peer[48];
+    char  bt_chip_fw[33], bt_stored_fw[33];   /* Bluetooth chip: running and stored firmware; empty = no such chip */
     bool  mic_on;
 } zc_state_t;
 
@@ -79,6 +80,9 @@ typedef struct {
     /* Optional: per-channel level for the page's L/R meters, dB below full scale:
        lv[0] RMS left, lv[1] RMS right, lv[2] peak left, lv[3] peak right. */
     void (*get_levels)(float lv[4]);
+    /* Optional: a companion-chip firmware package (e.g. the Bluetooth chip's) was just stored in
+       the "btfw" partition through /api/update; the platform installs it if needed. */
+    void (*companion_fw_stored)(void);
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;

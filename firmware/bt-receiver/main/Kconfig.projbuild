@@ -5,4 +5,10 @@ menu "Zumungo Bluetooth receiver"
         help
             For testing on a plain ESP32 dev board: plain-text log and commands on UART0 at 115200,
             music is measured and dropped instead of sent over I2S.
+    config ZAMP_BT_LINK_RX2TX2
+        bool "Link to the S3 on RX2/TX2 (dev-board wiring test)"
+        default n
+        help
+            Same firmware as the box, except the link to the S3 uses GPIO16 (RX2) and GPIO17 (TX2)
+            on UART2. On a dev board, RX0/TX0 are tied to its USB chip and cannot be shared.
 endmenu

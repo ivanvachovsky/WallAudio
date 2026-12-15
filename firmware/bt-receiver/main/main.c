@@ -35,9 +35,15 @@ static const char *TAG = "bt";
 #define PIN_I2S_BCK   GPIO_NUM_26    /* input: S3 bit clock */
 #define PIN_I2S_WS    GPIO_NUM_25    /* input: S3 word select */
 #define PIN_I2S_DOUT  GPIO_NUM_22    /* output: audio to S3 */
+#if CONFIG_ZAMP_BT_LINK_RX2TX2
+#define LINK_UART     UART_NUM_2      /* dev-board wiring test: RX0/TX0 belong to its USB chip */
+#define PIN_LINK_TX   GPIO_NUM_17
+#define PIN_LINK_RX   GPIO_NUM_16
+#else
 #define LINK_UART     UART_NUM_0
 #define PIN_LINK_TX   GPIO_NUM_1
 #define PIN_LINK_RX   GPIO_NUM_3
+#endif
 
 #define MAX_PHONES    8
 #define RING_MAX      8192           /* 170 ms at 48 kHz; halved if memory is short */

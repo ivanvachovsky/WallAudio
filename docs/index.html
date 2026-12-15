@@ -41,6 +41,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td{padding:8px 0;border
     <button id="b_wifi">Wi-Fi setup only</button>
   </div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:16px"><input type="checkbox" id="erase" style="width:auto"> Erase everything first (forgets Wi-Fi and settings)</label>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="bttest" style="width:auto"> This is a plain ESP32 standing in for the box's Bluetooth chip (test wiring)</label>
   <p class="hint" id="unsupported" style="color:var(--warn)"></p>
 </div>
 
@@ -124,7 +125,8 @@ async function install() {
     try { await transport.disconnect(); } catch (_) {}
     return fail('Could not talk to the board.', 'Hold the BOOT button, tap RST, release BOOT, then try again. ' + e.message);
   }
-  const build = manifest.builds.find(b => b.chipFamily === chip);
+  const role = $('bttest').checked ? 'bt-test' : undefined;
+  const build = manifest.builds.find(b => b.chipFamily === chip && b.role === role);
   if (!build) { await transport.disconnect(); return fail('This page has no firmware for ' + chip + '.'); }
   status('Found ' + chip + '. Downloading the firmware…');
   const parts = [];
@@ -148,6 +150,12 @@ async function install() {
     return fail('Installing failed.', e.message);
   }
   try { await transport.disconnect(); } catch (_) {}
+  if (role === 'bt-test') {                 /* no Wi-Fi on the Bluetooth chip: nothing to set up */
+    show('c_progress', false); show('c_done');
+    $('done_msg').textContent = 'Bluetooth test firmware installed.';
+    $('done_hint').textContent = 'Unplug it and wire it to the ESP32-S3 as described in the chat. The S3 shows it under Details on its page.';
+    return;
+  }
   await sleep(1500);
   await improvSetup(port, info);
 }

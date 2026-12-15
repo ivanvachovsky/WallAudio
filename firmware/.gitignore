@@ -5,3 +5,5 @@ out/
 bt-receiver/test/rs_test
 build-devkit/
 wifi-test/build/
+bt-receiver/build-devlink/
+s3-main/zumungo-bt.bin
