@@ -136,6 +136,9 @@ esp_err_t settings_persist_volume(void) {
   if (!g_volume_loaded || !g_volume_dirty) {
     return ESP_OK;
   }
+  // Zumungo: the box saves volume itself; no flash writes from AirPlay tasks (PSRAM stacks).
+  g_volume_dirty = false;
+  return ESP_OK;
 
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);

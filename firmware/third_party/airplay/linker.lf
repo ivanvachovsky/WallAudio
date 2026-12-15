@@ -1,0 +1,5 @@
+# Zumungo: the AirPlay core's static data lives in PSRAM; internal memory is for Wi-Fi.
+[mapping:airplay]
+archive: libairplay.a
+entries:
+    * (extram_bss)
