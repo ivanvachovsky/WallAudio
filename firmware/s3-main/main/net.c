@@ -98,7 +98,7 @@ static void apply_settings(const zc_settings_t *c)
     audio_set_max_volume(c->max_volume);
     audio_set_balance(c->balance);
     leds_set_brightness(c->led_max);
-    /* EQ bands are stored now; the EQ filter itself arrives with the audio pipeline step */
+    audio_set_eq(c->eq);
     if (s_rate_at_boot && c->audio_rate != s_rate_at_boot) {
         ESP_LOGW(TAG, "audio format changed to %lu Hz: restarting", (unsigned long)c->audio_rate);
         esp_timer_start_once(s_restart, 2LL * 1000000);

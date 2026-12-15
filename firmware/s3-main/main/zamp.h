@@ -48,6 +48,7 @@ void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, 
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
 void      audio_bt_raw(uint32_t out[8]);
+void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
 /* leds.c — 28 WS2812B */
 esp_err_t leds_init(void);

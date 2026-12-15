@@ -14,6 +14,8 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "eq.h"
+#include "esp_timer.h"
 
 static const char *TAG = "audio";
 static i2s_chan_handle_t s_tx, s_rx;
@@ -26,6 +28,11 @@ static uint32_t s_bt_raw[8];
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
 static volatile float s_src_lv[4];          /* before volume: mean-square L, R, peak L, R (linear) */
+/* EQ: designed outside the audio task (it takes a few ms), handed over at the next block */
+static eq_design_t s_eq, s_eq_next;
+static volatile bool s_eq_pending;
+static int8_t s_eq_db[EQ_BANDS];
+static portMUX_TYPE s_eq_mux = portMUX_INITIALIZER_UNLOCKED;
 #define MAX_SRC 3
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
@@ -47,6 +54,8 @@ static void audio_task(void *arg)
     int32_t *tx = heap_caps_malloc(frames * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     float *net = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float *tmp = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
+    float *mix = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
+    static eq_state_t eqs[EQ_BANDS];
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     float lv_sq[2] = { 0, 0 }, lv_pk[2] = { 0, 0 };
@@ -56,7 +65,17 @@ static void audio_task(void *arg)
         if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
             memset(rx, 0, frames * 2 * sizeof(int32_t));
         }
-        const float target = vol_to_gain(s_vol_pct, s_mute);
+        if (s_eq_pending) {                                /* new EQ curve: swap the filters, keep their state */
+            taskENTER_CRITICAL(&s_eq_mux);
+            bool was_bypass = s_eq.bypass;
+            s_eq = s_eq_next;
+            s_eq_pending = false;
+            taskEXIT_CRITICAL(&s_eq_mux);
+            if (was_bypass) memset(eqs, 0, sizeof(eqs));
+        }
+        float target = vol_to_gain(s_vol_pct, s_mute);
+        /* an EQ boost must never clip: near full volume, hold the volume down by the curve's peak */
+        if (target * s_eq.peak > 1.0f) target = 1.0f / s_eq.peak;
         /* balance: the far side is turned down, the near side stays at full level */
         const int b = s_balance;
         const float bl_t = b > 0 ? 1.0f - b / 100.0f : 1.0f;
@@ -91,6 +110,11 @@ static void audio_task(void *arg)
                 if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
                 l += s; r += s;
             }
+            mix[2 * i] = l; mix[2 * i + 1] = r;
+        }
+        eq_process(&s_eq, eqs, mix, frames);
+        for (size_t i = 0; i < frames; i++) {
+            float l = mix[2 * i], r = mix[2 * i + 1];
             { float al = fabsf(l), ar = fabsf(r);                                       /* before volume */
               float a = al > ar ? al : ar; if (a > src_pk) src_pk = a;
               if (al > lv_pk[0]) { lv_pk[0] = al; }
@@ -122,6 +146,7 @@ static void audio_task(void *arg)
 esp_err_t audio_init(uint32_t rate)
 {
     s_rate = rate;
+    eq_design(&s_eq, s_eq_db, (float)rate);         /* bands remembered from the settings, if any */
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     cc.dma_desc_num = 6;
     cc.dma_frame_num = rate * BLOCK_MS / 1000;
@@ -156,6 +181,25 @@ void audio_set_mute(bool m) { s_mute = m; }
 void audio_set_balance(int b) { s_balance = b < -100 ? -100 : b > 100 ? 100 : b; }
 bool audio_get_mute(void) { return s_mute; }
 void audio_bt_enable(bool on) { s_bt_on = on; }
+
+/* Takes effect at the next 5 ms block. Before audio_init the bands are only remembered. */
+void audio_set_eq(const int8_t db[EQ_BANDS])
+{
+    static bool designed;
+    if (designed && !memcmp(s_eq_db, db, EQ_BANDS)) return;   /* settings saved for another reason */
+    memcpy(s_eq_db, db, EQ_BANDS);
+    if (!s_rate) return;
+    designed = true;
+    eq_design_t d;
+    int64_t t0 = esp_timer_get_time();
+    eq_design(&d, db, (float)s_rate);
+    int64_t us = esp_timer_get_time() - t0;
+    taskENTER_CRITICAL(&s_eq_mux);
+    s_eq_next = d;
+    s_eq_pending = true;
+    taskEXIT_CRITICAL(&s_eq_mux);
+    ESP_LOGI(TAG, "EQ %s, peak %+.1f dB (designed in %lld ms)", d.bypass ? "flat" : "on", 20.0f * log10f(d.peak), us / 1000);
+}
 void audio_bt_raw(uint32_t out[8]) { memcpy(out, s_bt_raw, sizeof(s_bt_raw)); }
 
 void audio_tone(float hz, float dbfs)
