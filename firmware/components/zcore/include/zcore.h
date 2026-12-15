@@ -38,6 +38,9 @@ typedef struct {
     char     mqtt_uri[96];        /* mqtt://192.168.1.10:1883 ; empty = no home server */
     char     mqtt_user[33];
     char     mqtt_pass[65];
+    /* Added in settings version 2. New fields only ever go at the end: older saved settings load
+       as a prefix and the new fields take their defaults. */
+    int8_t   balance;             /* -100 left only .. 0 centre .. +100 right only */
 } zc_settings_t;
 
 extern const char *const zc_eq_names[ZC_EQ_CUSTOM + 1];

@@ -57,6 +57,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .hide{display:none!important}
 details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
 .setup h1{font-size:24px} .setup p{color:var(--dim)}
+.lr{color:var(--dim);font-size:13px;width:12px;text-align:center}
 </style>
 </head>
 <body>
@@ -122,6 +123,8 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <h2>Sound</h2>
   <div class="btns" id="eqp"></div>
   <div class="eq" id="eq"></div>
+  <div class="row"><label>Balance</label><span class="lr">L</span><div class="grow"><input type="range" id="bal" min="-100" max="100" step="1" list="balc" title="Double-click to centre"></div><span class="lr">R</span><div id="balv" style="min-width:64px;text-align:right"></div></div>
+  <datalist id="balc"><option value="0"></option></datalist>
   <div class="row"><label>Maximum volume</label><div class="grow"><input type="range" id="maxvol" min="10" max="100"></div><div id="maxvolv" style="min-width:44px;text-align:right"></div></div>
 </section>
 
@@ -226,6 +229,7 @@ function drawState(){
 
 function drawSettings(){
   $('roomname').value=C.room;$('s_room').value=/^Streamer [0-9A-F]{4}$/.test(C.room)?'':C.room;$('s_room').placeholder='Kitchen';
+  $('bal').value=C.balance||0;$('balv').textContent=balText(C.balance||0);
   $('maxvol').value=C.max_volume;$('maxvolv').textContent=C.max_volume+' %';
   $('light').value=C.light_style;$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
   $('pflash').value=C.presence_flash?1:0;
@@ -251,6 +255,12 @@ $('mute').onclick=()=>api('/api/control',{mute:!S.muted}).then(loadState);
 $('room').onclick=()=>api('/api/control',{room_on:!S.room_on}).then(loadState);
 $('stop').onclick=()=>api('/api/radio',{stop:true}).then(loadState);
 $('pair').onclick=()=>api('/api/control',{bt_pair:true}).then(loadState);
+function balText(b){return b==0?'Centre':(b<0?'L ':'R ')+Math.abs(b)}
+/* snaps to the centre near the middle; double-click centres it */
+function balSnap(v){return Math.abs(v)<=4?0:v}
+$('bal').oninput=e=>{const b=balSnap(+e.target.value);$('balv').textContent=balText(b)};
+$('bal').onchange=e=>{const b=balSnap(+e.target.value);e.target.value=b;C.balance=b;save({balance:b})};
+$('bal').ondblclick=e=>{e.target.value=0;$('balv').textContent=balText(0);C.balance=0;save({balance:0})};
 $('maxvol').oninput=e=>{$('maxvolv').textContent=e.target.value+' %'};$('maxvol').onchange=e=>save({max_volume:+e.target.value});
 $('light').onchange=e=>save({light_style:+e.target.value});
 $('ledmax').oninput=e=>{$('ledmaxv').textContent=e.target.value+' %'};$('ledmax').onchange=e=>save({led_max:+e.target.value});

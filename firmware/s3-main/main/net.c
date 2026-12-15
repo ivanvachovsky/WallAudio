@@ -90,6 +90,7 @@ static void apply_settings(const zc_settings_t *c)
     snprintf(name, sizeof(name), "Zumungo %s", c->room);
     btlink_set_name(name);
     audio_set_max_volume(c->max_volume);
+    audio_set_balance(c->balance);
     leds_set_brightness(c->led_max);
     /* EQ bands are stored now; the EQ filter itself arrives with the audio pipeline step */
     if (s_rate_at_boot && c->audio_rate != s_rate_at_boot) {

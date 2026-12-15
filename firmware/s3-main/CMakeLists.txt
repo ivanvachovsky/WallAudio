@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.5.6")
+set(PROJECT_VER "0.5.7")
 set(EXTRA_COMPONENT_DIRS ../components ../third_party/esp-serial-flasher ../third_party/mdns ../third_party/esp_audio_codec ../third_party/sendspin)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(zamp-s3)

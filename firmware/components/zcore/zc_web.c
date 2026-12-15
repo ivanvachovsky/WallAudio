@@ -202,6 +202,7 @@ static esp_err_t h_settings_get(httpd_req_t *r)
     cJSON *fr = cJSON_AddArrayToObject(j, "eq_freqs");
     for (int i = 0; i < ZC_EQ_BANDS; i++) cJSON_AddItemToArray(fr, cJSON_CreateNumber(zc_eq_freqs[i]));
     cJSON_AddNumberToObject(j, "max_volume", c->max_volume);
+    cJSON_AddNumberToObject(j, "balance", c->balance);
     cJSON_AddNumberToObject(j, "light_style", c->light_style);
     cJSON_AddNumberToObject(j, "led_max", c->led_max);
     cJSON_AddBoolToObject(j, "presence_flash", c->presence_flash);
@@ -254,6 +255,8 @@ static esp_err_t h_settings_post(httpd_req_t *r)
         if (!cJSON_GetObjectItem(j, "eq_preset")) c->eq_preset = ZC_EQ_CUSTOM;
     }
     take_num(j, "max_volume", 10, 100, &c->max_volume, 1);
+    { cJSON *b = cJSON_GetObjectItem(j, "balance");
+      if (cJSON_IsNumber(b)) c->balance = (int8_t)(b->valuedouble < -100 ? -100 : b->valuedouble > 100 ? 100 : b->valuedouble); }
     take_num(j, "light_style", 0, ZC_LIGHT_PULSE_GLOW, &c->light_style, 1);
     take_num(j, "led_max", 0, 100, &c->led_max, 1);
     take_num(j, "presence_clear_s", 5, 3600, &c->presence_clear_s, 2);

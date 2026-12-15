@@ -20,6 +20,7 @@ static i2s_chan_handle_t s_tx, s_rx;
 static uint32_t s_rate;
 static volatile int s_vol_pct = 25;
 static volatile bool s_mute;
+static volatile int s_balance;              /* -100 left only .. +100 right only */
 static volatile bool s_bt_on;
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
@@ -48,12 +49,18 @@ static void audio_task(void *arg)
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     float lv_sq[2] = { 0, 0 }, lv_pk[2] = { 0, 0 };
+    float bal_l = 1.0f, bal_r = 1.0f;
     for (;;) {
         size_t got = 0;
         if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
             memset(rx, 0, frames * 2 * sizeof(int32_t));
         }
         const float target = vol_to_gain(s_vol_pct, s_mute);
+        /* balance: the far side is turned down, the near side stays at full level */
+        const int b = s_balance;
+        const float bl_t = b > 0 ? 1.0f - b / 100.0f : 1.0f;
+        const float br_t = b < 0 ? 1.0f + b / 100.0f : 1.0f;
+        const float bl_step = (bl_t - bal_l) / frames, br_step = (br_t - bal_r) / frames;   /* ramped like the volume */
         const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
         const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
         const bool bt = s_bt_on;
@@ -87,8 +94,8 @@ static void audio_task(void *arg)
               if (al > lv_pk[0]) { lv_pk[0] = al; }
               if (ar > lv_pk[1]) { lv_pk[1] = ar; }
               lv_sq[0] += l * l; lv_sq[1] += r * r; }
-            gain += step;
-            l *= gain; r *= gain;
+            gain += step; bal_l += bl_step; bal_r += br_step;
+            l *= gain * bal_l; r *= gain * bal_r;
             if (l > 0.999f) l = 0.999f; else if (l < -0.999f) l = -0.999f;
             if (r > 0.999f) r = 0.999f; else if (r < -0.999f) r = -0.999f;
             float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r);
@@ -96,7 +103,7 @@ static void audio_task(void *arg)
             tx[2 * i] = (int32_t)(l * 2147483648.0f);
             tx[2 * i + 1] = (int32_t)(r * 2147483648.0f);
         }
-        gain = target;
+        gain = target; bal_l = bl_t; bal_r = br_t;
         size_t wr;
         i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
         if (++pk_blocks >= 100 / BLOCK_MS) {
@@ -144,6 +151,7 @@ void audio_set_max_volume(int pct) { s_max_pct = pct < 10 ? 10 : pct > 100 ? 100
 void audio_set_volume(int pct) { s_vol_pct = pct < 0 ? 0 : pct > s_max_pct ? s_max_pct : pct; }
 int  audio_get_volume(void) { return s_vol_pct; }
 void audio_set_mute(bool m) { s_mute = m; }
+void audio_set_balance(int b) { s_balance = b < -100 ? -100 : b > 100 ? 100 : b; }
 bool audio_get_mute(void) { return s_mute; }
 void audio_bt_enable(bool on) { s_bt_on = on; }
 

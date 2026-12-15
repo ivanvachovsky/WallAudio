@@ -37,6 +37,7 @@ void      audio_set_volume(int pct);     /* 0..100, smooth ramp, capped by the r
 void      audio_set_max_volume(int pct); /* speaker-protection ceiling */
 int       audio_get_volume(void);
 void      audio_set_mute(bool mute);
+void      audio_set_balance(int bal);  /* -100 left only .. 0 centre .. +100 right only */
 bool      audio_get_mute(void);
 void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
 typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames stereo float frames, returns how many */

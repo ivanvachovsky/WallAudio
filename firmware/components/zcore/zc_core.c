@@ -1,5 +1,6 @@
 /* zcore: settings storage and start-up */
 #include <string.h>
+#include <stddef.h>
 #include <stdio.h>
 #include "zcore.h"
 #include "esp_system.h"
@@ -17,7 +18,7 @@
 
 static const char *TAG = "zcore";
 #define SETTINGS_KEY  "cfg"
-#define SETTINGS_VER  1
+#define SETTINGS_VER  2
 
 const char *const zc_eq_names[ZC_EQ_CUSTOM + 1] = { "Flat", "Warm", "Clear", "Vocal", "Dynamic", "FSLV", "Custom" };
 const uint16_t zc_eq_freqs[ZC_EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
@@ -143,6 +144,8 @@ static void sanitize(zc_settings_t *c)
     if (c->led_max > 100) c->led_max = 100;
     if (c->presence_clear_s < 5 || c->presence_clear_s > 3600) c->presence_clear_s = 30;
     if (c->audio_rate != 96000) c->audio_rate = 48000;
+    if (c->balance > 100) c->balance = 100;
+    if (c->balance < -100) c->balance = -100;
     for (int i = 0; i < ZC_PRESETS; i++) {
         c->radio[i].name[sizeof(c->radio[i].name) - 1] = 0;
         c->radio[i].url[sizeof(c->radio[i].url) - 1] = 0;
@@ -160,9 +163,14 @@ static void load(void)
     size_t sz = sizeof(st);
     defaults(&s_cfg);
     if (nvs_open("zcore", NVS_READONLY, &h) == ESP_OK) {
-        if (nvs_get_blob(h, SETTINGS_KEY, &st, &sz) == ESP_OK && sz == sizeof(st) && st.ver == SETTINGS_VER) {
+        /* An older version is a shorter blob with the same fields in front: keep them, default the rest. */
+        sz = sizeof(st);
+        if (nvs_get_blob(h, SETTINGS_KEY, &st, &sz) == ESP_OK && sz >= sizeof(uint32_t) + offsetof(zc_settings_t, balance) &&
+            sz <= sizeof(st) && st.ver >= 1 && st.ver <= SETTINGS_VER) {
+            zc_settings_t d = s_cfg;                       /* defaults */
             s_cfg = st.s;
-            ESP_LOGI(TAG, "settings loaded, room \"%s\"", s_cfg.room);
+            if (st.ver < 2) s_cfg.balance = d.balance;     /* fields new in version 2 */
+            ESP_LOGI(TAG, "settings loaded (version %lu), room \"%s\"", (unsigned long)st.ver, s_cfg.room);
         } else {
             ESP_LOGW(TAG, "no saved settings: defaults");
         }
