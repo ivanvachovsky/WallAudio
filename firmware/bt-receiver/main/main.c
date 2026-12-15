@@ -366,7 +366,9 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
 
 /* ================= I2S output (S3 is the clock master) ================= */
 static i2s_chan_handle_t s_tx;
-static volatile uint32_t s_dma_frames;      /* frames the S3's clock actually shifted out */
+static volatile uint32_t s_dma_frames;
+static bool s_clock_wild;
+static volatile uint32_t s_rs_us;           /* resampler time for the last 5 ms block */                   /* clock far above the expected rate: noise */      /* frames the S3's clock actually shifted out */
 
 static bool IRAM_ATTR on_sent(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
 {
@@ -421,6 +423,13 @@ __attribute__((unused)) static void audio_task(void *arg)
         int32_t fill = rs_fill(&s_ring);
         if (!playing && s_streaming && fill >= target) { playing = true; fill_avg = fill; }
 
+        if (playing && fill > target * 3 / 2) {
+            /* far too much buffered (the phone's start-up burst): skip the excess once, instead of
+               dropping packets at the input over and over */
+            s_ring.base += (uint32_t)(fill - target);
+            fill_avg = target; integ = 0;
+            fill = target;
+        }
         if (playing) {
             /* PI loop: keep the buffer at its target by trimming the ratio by a few ppm */
             float dt = BLOCK_MS / 1000.0f;
@@ -433,7 +442,9 @@ __attribute__((unused)) static void audio_task(void *arg)
             s_ppm = (int32_t)ppm;
             double ratio = (double)in_rate / out_rate * (1.0 + ppm * 1e-6);
             uint64_t step = (uint64_t)(ratio * 4294967296.0);
+            int64_t c0 = esp_timer_get_time();
             size_t got = rs_process(&s_ring, step, out, n, OUT_GAIN);
+            s_rs_us = (uint32_t)(esp_timer_get_time() - c0);
             if (got < n) {                    /* ran dry: refill before playing again */
                 if (s_streaming) s_underruns++;
                 playing = false;
@@ -448,12 +459,18 @@ __attribute__((unused)) static void audio_task(void *arg)
         if (i2s_channel_write(s_tx, out, n * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(50)) != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(5));     /* S3 not clocking yet */
         }
-        /* The S3's bit clock paces this loop: once the DMA is full, each write waits for it. Many
-           instant writes in a row mean the clock input is wrong (noise on a loose wire): then give
-           way so the link task never starves. The rate is measured from the DMA itself. */
+        /* The S3's bit clock paces this loop: once the DMA is full, each write waits for it. Only if
+           the clock itself runs far too fast (noise on a loose wire) do we give way, so the link
+           task never starves. Instant writes alone mean nothing: they are how we catch up. */
         {
-            static int fast;
-            if (esp_timer_get_time() - w0 < 300) { if (++fast > 8) vTaskDelay(1); } else fast = 0;
+            static uint32_t g0; static int64_t gt0;
+            int64_t t = esp_timer_get_time();
+            if (t - gt0 >= 100000) {
+                uint32_t f = s_dma_frames;
+                s_clock_wild = gt0 && (uint64_t)(f - g0) * 1000000 > (uint64_t)(t - gt0) * out_rate * 3 / 2;
+                g0 = f; gt0 = t;
+            }
+            if (s_clock_wild) vTaskDelay(1);
         }
         {
             static uint32_t f0; static int64_t t0, last_warn;
@@ -469,7 +486,8 @@ __attribute__((unused)) static void audio_task(void *arg)
                     else ESP_LOGW(TAG, "no clock from the S3: check the BCK and WS wires");
                 } else if (t - last_warn > 30000000) {
                     last_warn = t;
-                    ESP_LOGI(TAG, "clock from the S3: %lu frames/s (good)", (unsigned long)fps);
+                    ESP_LOGI(TAG, "clock from the S3: %lu frames/s (good); resampler %lu us per 5 ms block, %lu dropped, %lu ran dry",
+                             (unsigned long)fps, (unsigned long)s_rs_us, (unsigned long)s_overruns, (unsigned long)s_underruns);
                 }
                 f0 = f; t0 = t;
             }
