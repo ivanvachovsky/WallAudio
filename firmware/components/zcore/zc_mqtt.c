@@ -113,6 +113,14 @@ static void announce_all(void)
     cJSON_AddStringToObject(j, "mode", "slider");
     announce("number", "balance", "Balance (left - / right +)", j);
 
+    j = with("value_template", "{{ value_json.max_volume }}", "unit_of_measurement", "%");
+    cmd_topic(j, "max_volume");
+    cJSON_AddNumberToObject(j, "min", 10); cJSON_AddNumberToObject(j, "max", 100); cJSON_AddNumberToObject(j, "step", 1);
+    cJSON_AddStringToObject(j, "mode", "slider");
+    cJSON_AddStringToObject(j, "icon", "mdi:volume-high");
+    cJSON_AddStringToObject(j, "entity_category", "config");
+    announce("number", "max_volume", "Maximum volume", j);
+
     j = with("value_template", "{{ value_json.muted }}", "icon", "mdi:volume-off");
     cmd_topic(j, "mute");
     cJSON_AddStringToObject(j, "payload_on", "ON"); cJSON_AddStringToObject(j, "payload_off", "OFF");
@@ -205,6 +213,7 @@ static void publish_state(void)
     cJSON_AddStringToObject(j, "room_on", st.room_on ? "ON" : "OFF");
     cJSON_AddStringToObject(j, "eq", zc_eq_names[c->eq_preset]);
     cJSON_AddNumberToObject(j, "balance", c->balance);
+    cJSON_AddNumberToObject(j, "max_volume", c->max_volume);
     char radio[48] = "Off";
     if (rs->playing && rs->preset >= 0) snprintf(radio, sizeof(radio), "%d %s", rs->preset + 1, c->radio[rs->preset].name[0] ? c->radio[rs->preset].name : "Station");
     cJSON_AddStringToObject(j, "radio", radio);
@@ -264,6 +273,14 @@ static void on_command(const char *what, const char *v)
         if (sp) arg = atoi(sp + 1);
         for (int i = 0; i < (int)(sizeof(tn) / sizeof(tn[0])); i++)
             if (!strcmp(w, tn[i])) { pf->transport((zc_transport_t)i, arg); break; }
+    }
+    else if (!strcmp(what, "max_volume")) {
+        zc_settings_t *c = malloc(sizeof(*c));
+        if (!c) return;
+        zc_settings_get(c);
+        int m = atoi(v); c->max_volume = (uint8_t)(m < 10 ? 10 : m > 100 ? 100 : m);
+        zc_settings_set(c);
+        free(c);
     }
     else if (!strcmp(what, "balance")) {
         zc_settings_t *c = malloc(sizeof(*c));
