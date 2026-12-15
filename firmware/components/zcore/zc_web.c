@@ -165,6 +165,8 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(b, "phone", st.bt_peer);
     cJSON_AddStringToObject(b, "chip_fw", st.bt_chip_fw);
     cJSON_AddStringToObject(b, "stored_fw", st.bt_stored_fw);
+    cJSON_AddNumberToObject(b, "bytes_rx", st.bt_bytes_rx);
+    cJSON_AddNumberToObject(b, "frames_bad", st.bt_frames_bad);
     cJSON_AddBoolToObject(j, "mic_on", st.mic_on);
     cJSON *ra = cJSON_AddObjectToObject(j, "radio");
     cJSON_AddBoolToObject(ra, "playing", rs->playing);

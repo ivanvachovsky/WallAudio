@@ -47,6 +47,7 @@ static SemaphoreHandle_t s_lock;       /* protects s_st and UART writes */
 static volatile bool s_uart_ready;     /* false while the flasher owns the UART */
 static TaskHandle_t s_rx_task;
 static int64_t s_last_hello;
+static volatile uint32_t s_rx_bytes;
 static bt_event_cb_t s_cb;
 static char s_name[48];
 static uint32_t s_rate;
@@ -162,7 +163,15 @@ static void rx_task(void *arg)
     for (;;) {
         if (!s_uart_ready) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         int n = uart_read_bytes(BT_UART, buf, sizeof(buf), pdMS_TO_TICKS(100));
-        if (n > 0) zlink_feed(&rx, buf, n, on_frame, NULL);
+        if (n > 0) {
+            if (!s_rx_bytes) {                          /* first sign of life: show what it looks like */
+                char hx[3 * 16 + 1] = ""; int k = n < 16 ? n : 16;
+                for (int i = 0; i < k; i++) snprintf(hx + 3 * i, 4, "%02x ", buf[i]);
+                ESP_LOGI(TAG, "first bytes from the Bluetooth chip: %s", hx);
+            }
+            s_rx_bytes += n;
+            zlink_feed(&rx, buf, n, on_frame, NULL);
+        }
         TickType_t now = xTaskGetTickCount();
         if (now - last_req > pdMS_TO_TICKS(5000)) {
             last_req = now;
@@ -170,6 +179,7 @@ static void rx_task(void *arg)
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_st.alive = s_last_hello && (now - s_last_hello) < pdMS_TO_TICKS(15000);
             s_st.frames_bad = rx.bad;
+            s_st.bytes_rx = s_rx_bytes;
             xSemaphoreGive(s_lock);
         }
     }

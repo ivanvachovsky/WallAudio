@@ -41,6 +41,7 @@ static void get_state(zc_state_t *s)
     strlcpy(s->bt_peer, b.peer, sizeof(s->bt_peer));
     strlcpy(s->bt_chip_fw, b.alive ? b.version : "not answering", sizeof(s->bt_chip_fw));
     strlcpy(s->bt_stored_fw, btlink_embedded_version(), sizeof(s->bt_stored_fw));
+    s->bt_bytes_rx = b.bytes_rx; s->bt_frames_bad = b.frames_bad;
     s->mic_on = mic_is_on();
 }
 

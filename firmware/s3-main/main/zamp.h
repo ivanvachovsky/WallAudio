@@ -94,6 +94,7 @@ typedef struct {
     uint8_t  phone_vol;
     char     title[64], artist[64];
     uint32_t frames_bad;
+    uint32_t bytes_rx;        /* everything received from the chip since start */
     uint32_t underruns, overruns; int32_t ppm; uint16_t fill_pct;
 } bt_status_t;
 typedef void (*bt_event_cb_t)(void);

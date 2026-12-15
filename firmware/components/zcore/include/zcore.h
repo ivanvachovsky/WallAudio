@@ -57,7 +57,8 @@ typedef struct {
     bool  has_power;  float supply_v, current_a, amp_temp_c; const char *amp_state;
     bool  has_sensors; float lux, temp_c, rh; bool presence;
     bool  bt_connected, bt_pairing; char bt_peer[48];
-    char  bt_chip_fw[33], bt_stored_fw[33];   /* Bluetooth chip: running and stored firmware; empty = no such chip */
+    char  bt_chip_fw[33], bt_stored_fw[33];
+    uint32_t bt_bytes_rx, bt_frames_bad;      /* link health */   /* Bluetooth chip: running and stored firmware; empty = no such chip */
     bool  mic_on;
 } zc_state_t;
 

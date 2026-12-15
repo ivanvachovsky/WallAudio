@@ -93,6 +93,9 @@ static void send(uint8_t type, const void *p, size_t n)
 
 __attribute__((unused)) static int log_to_link(const char *fmt, va_list ap)
 {
+#if CONFIG_ZAMP_BT_LINK_RX2TX2
+    { va_list ap2; va_copy(ap2, ap); vprintf(fmt, ap2); va_end(ap2); }   /* dev board: also on its USB port */
+#endif
     char line[ZLINK_MAX_PAYLOAD + 1];
     int n = vsnprintf(line, sizeof(line), fmt, ap);
     if (n <= 0) return n;
@@ -587,6 +590,16 @@ static void link_task(void *arg)
     for (;;) {
         int n = uart_read_bytes(LINK_UART, buf, sizeof(buf), pdMS_TO_TICKS(100));
         if (n > 0) zlink_feed(&rx, buf, n, on_frame, NULL);
+#if CONFIG_ZAMP_BT_LINK_RX2TX2
+        {   /* wiring test: say every 5 s what arrives from the S3 */
+            static uint32_t bytes; static int64_t t;
+            if (n > 0) bytes += n;
+            if (esp_timer_get_time() - t > 5000000) {
+                t = esp_timer_get_time();
+                ESP_LOGI(TAG, "link: %lu bytes from the S3 so far, %lu bad frames", (unsigned long)bytes, (unsigned long)rx.bad);
+            }
+        }
+#endif
         if (s_pair_until && esp_timer_get_time() > s_pair_until) {   /* window over */
             s_pair_until = 0;
             ESP_LOGI(TAG, "pairing window closed");
