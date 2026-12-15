@@ -434,9 +434,29 @@ __attribute__((unused)) static void audio_task(void *arg)
             memset(out, 0, n * 2 * sizeof(int32_t));
         }
         s_fill_pct = target ? (uint16_t)(fill * 100 / target) : 0;
-        size_t wr;
+        size_t wr = 0;
+        int64_t w0 = esp_timer_get_time();
         if (i2s_channel_write(s_tx, out, n * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(50)) != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(5));     /* S3 not clocking yet */
+        }
+        /* The S3's bit clock paces this loop: each write should wait for the DMA. If it returns at
+           once again and again, the clock input is wrong (noise on a loose wire): never let that
+           starve the link task, and say what rate actually arrives. */
+        if (esp_timer_get_time() - w0 < 300) vTaskDelay(1);
+        {
+            static uint32_t frames; static int64_t t0, last_warn;
+            frames += wr / (2 * sizeof(int32_t));
+            int64_t t = esp_timer_get_time();
+            if (!t0) t0 = t;
+            if (t - t0 >= 2000000) {
+                uint32_t fps = (uint32_t)((uint64_t)frames * 1000000 / (uint64_t)(t - t0));
+                if ((fps > out_rate + out_rate / 20 || (fps && fps < out_rate - out_rate / 20)) && t - last_warn > 10000000) {
+                    last_warn = t;
+                    ESP_LOGW(TAG, "clock from the S3 runs at %lu frames/s, expected %lu: check the BCK and WS wires",
+                             (unsigned long)fps, (unsigned long)out_rate);
+                }
+                frames = 0; t0 = t;
+            }
         }
 
         int64_t now = esp_timer_get_time();
