@@ -3,6 +3,7 @@
  * This file is the bridge: it gives zcore the box's real readings and carries its commands to the
  * amplifier, audio path, Bluetooth chip and lights.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "zamp.h"
 #include "zcore.h"
@@ -54,9 +55,18 @@ static void fill_playback(zc_state_t *s, const bt_status_t *b)
     s->ctl_source = c == SRC_RADIO ? "radio" : (c == SRC_SPIN || c == SRC_SLIM) ? "Music Assistant" : c == SRC_BT ? "bluetooth" : "";
     const uint16_t pp = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PLAY) | ZC_CAP(ZC_TR_PAUSE);
     switch (c) {
-    case SRC_RADIO:
-        s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
+    case SRC_RADIO: {
+        s->caps = pp | ZC_CAP(ZC_TR_STOP);
+        zc_settings_t *c = malloc(sizeof(*c));            /* next/previous need a second saved station */
+        if (c) {
+            zc_settings_get(c);
+            int n = 0;
+            for (int i = 0; i < ZC_PRESETS; i++) if (c->radio[i].url[0]) n++;
+            free(c);
+            if (n >= 2) s->caps |= ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
+        }
         break;
+    }
     case SRC_SPIN: {
         spin_ctl_t k; spin_get_ctl(&k);
         s->caps = k.caps;
