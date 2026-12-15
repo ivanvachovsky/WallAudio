@@ -99,9 +99,18 @@ static void apply_settings(const zc_settings_t *c)
     }
 }
 
-static void radio_start(zc_codec_t codec, uint32_t kbps) { s_radio_on = true; slim_pause(); spin_yield(true); radioplay_start(codec); zc_notify(); }
+static void radio_start(zc_codec_t codec, uint32_t kbps)
+{
+    s_radio_on = true;
+    slim_pause();                                      /* the most recently started source wins */
+    spin_own_source(SPIN_OWN_RADIO, true);
+    bt_status_t b; btlink_get(&b);
+    if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
+    radioplay_start(codec);
+    zc_notify();
+}
 static void radio_audio(const uint8_t *d, size_t n) { radioplay_feed(d, n); }
-static void radio_stop(void) { radioplay_stop(); s_radio_on = false; spin_yield(false); zc_notify(); }
+static void radio_stop(void) { radioplay_stop(); s_radio_on = false; spin_own_source(SPIN_OWN_RADIO, false); zc_notify(); }
 
 static float get_level(void) { return audio_src_peak_dbfs(); }
 static void get_levels(float lv[4]) { audio_src_levels(lv); }

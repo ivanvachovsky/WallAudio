@@ -51,7 +51,8 @@ static const char *TAG = "spin";
 static rs_ringf_t s_ring;
 static uint32_t s_out_rate = 48000;
 static std::atomic<bool> s_active{false};        /* a stream is open and this box plays it */
-static std::atomic<bool> s_yield{false};         /* the box plays its own source (radio, Bluetooth) */
+static std::atomic<uint8_t> s_own{0};            /* the box plays its own source: bit 0 radio, bit 1 Bluetooth */
+#define s_yield_now() (s_own.load() != 0)
 static std::atomic<bool> s_flush{false};          /* drop what is in the ring (audio task does it) */
 static std::atomic<uint32_t> s_rate{44100};
 static std::atomic<uint8_t> s_bytes{2}, s_ch{2};
@@ -71,7 +72,7 @@ static size_t render(float *lr, size_t frames)
     if (s_flush.exchange(false)) {
         s_ring.base = s_ring.head; s_ring.frac = 0;
     }
-    if (!s_active.load() || s_yield.load()) return 0;
+    if (!s_active.load() || s_yield_now()) return 0;
     uint64_t step = (uint64_t)((double)s_rate.load() / s_out_rate * 4294967296.0);
     uint32_t before = s_ring.base;
     size_t got = rs_filli_ok() ? rs_processf(&s_ring, step, lr, frames) : 0;
@@ -91,7 +92,7 @@ struct Player : PlayerRoleListener {
     {
         const size_t fb = (size_t)s_bytes.load() * s_ch.load();
         if (!fb) return length;
-        if (s_yield.load()) {                       /* another source has the speaker: let time pass */
+        if (s_yield_now()) {                        /* another source has the speaker: let time pass */
             vTaskDelay(pdMS_TO_TICKS(length / fb * 1000 / (s_rate.load() ? s_rate.load() : 44100) + 1));
             return length / fb * fb;
         }
@@ -140,7 +141,7 @@ struct Player : PlayerRoleListener {
         s_active = true;
         ESP_LOGI(TAG, "stream: %lu Hz, %u bit, %u ch", (unsigned long)rate, bits, ch);
         /* the most recently started source wins: music started for this room from the server */
-        s_yield = false;
+        s_own = 0;
         zc_radio_stop();
         slim_pause();
         bt_status_t b; btlink_get(&b);
@@ -270,6 +271,7 @@ static void spin_task(void *arg)
     }
 
     bool announced = false, was_connected = false, was_yield = false;
+    int64_t ext_since = 0;
     int last_vol = audio_get_volume(); bool last_mute = audio_get_mute();
     char last_name[48]; strlcpy(last_name, name, sizeof(last_name));
     int64_t next_check = 0;
@@ -297,11 +299,25 @@ static void spin_task(void *arg)
             int v = audio_get_volume(); bool m = audio_get_mute();
             if (v != last_vol) { last_vol = v; player.update_volume((uint8_t)v); }
             if (m != last_mute) { last_mute = m; player.update_muted(m); }
-            bool y = s_yield.load();
-            if (y != was_yield) {
-                was_yield = y;
-                s_client->update_state(y ? SendspinClientState::EXTERNAL_SOURCE : SendspinClientState::SYNCHRONIZED);
-                if (y) s_flush = true;
+            /* The box started its own source (radio, Bluetooth). If music from the server is playing,
+               say "external source" just long enough for the server to end that stream, then report
+               back as available: while "external", the server would hold back any new music, and the
+               rule is that the newest request wins, so music sent afterwards must reach the box and
+               take over (on_stream_start stops the box's own source). */
+            bool y = s_yield_now();
+            if (y && !was_yield) {
+                s_flush = true;
+                if (s_active.load()) {
+                    s_client->update_state(SendspinClientState::EXTERNAL_SOURCE);
+                    ext_since = now;
+                    ESP_LOGI(TAG, "own source started: asking the server to stop its stream");
+                }
+            }
+            was_yield = y;
+            if (ext_since && (!s_active.load() || now - ext_since > 3000000)) {
+                ext_since = 0;
+                s_client->update_state(SendspinClientState::SYNCHRONIZED);
+                ESP_LOGI(TAG, "available to the server again");
             }
             static int64_t stat_t0; static uint32_t stat_used0, stat_dry0;
             if (now - stat_t0 >= 10000000) {
@@ -342,11 +358,15 @@ esp_err_t spin_init(uint32_t out_rate)
     return ESP_OK;
 }
 
-bool spin_playing(void) { return s_active.load() && !s_yield.load(); }
+bool spin_playing(void) { return s_active.load() && !s_yield_now(); }
 bool spin_connected(void) { return s_connected.load(); }
 
 /* the box starts its own source (radio, Bluetooth): Sendspin steps aside until it ends */
-void spin_yield(bool yes) { s_yield = yes; }
+void spin_own_source(int which, bool on)
+{
+    uint8_t bit = (uint8_t)(1u << which);
+    if (on) s_own |= bit; else s_own &= (uint8_t)~bit;
+}
 
 void spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn)
 {

@@ -124,7 +124,9 @@ float       radioplay_level_dbfs(void);
 esp_err_t   spin_init(uint32_t out_rate);
 bool        spin_playing(void);
 bool        spin_connected(void);
-void        spin_yield(bool yes);       /* the box plays its own source: Sendspin steps aside */
+#define SPIN_OWN_RADIO 0
+#define SPIN_OWN_BT    1
+void        spin_own_source(int which, bool on);  /* the box plays its own source: Sendspin steps aside */
 void        spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn);
 void        net_set_volume(int pct);    /* from the music server: like the keys, saved and reported */
 void        net_set_mute(bool mute);

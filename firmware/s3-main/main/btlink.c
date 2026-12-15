@@ -8,6 +8,7 @@
 #include "zamp.h"
 #include "board.h"
 #include "zlink.h"
+#include "zcore.h"
 #include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -98,7 +99,12 @@ static void on_frame(uint8_t type, const uint8_t *p, size_t n, void *ctx)
     default: notify = false; break;
     }
     xSemaphoreGive(s_lock);
-    if (type == ZL_AUDIO) audio_bt_enable(n >= 1 && p[0]);
+    if (type == ZL_AUDIO) {
+        bool on = n >= 1 && p[0];
+        audio_bt_enable(on);
+        spin_own_source(SPIN_OWN_BT, on);              /* the phone started: server music steps aside */
+        if (on) { zc_radio_stop(); slim_pause(); }     /* the most recently started source wins */
+    }
     if (type == ZL_VOL && n >= 1) audio_set_volume(((p[0] & 0x7F) * 100 + 63) / 127);   /* phone slider */
     if (notify && s_cb) s_cb();
 }
