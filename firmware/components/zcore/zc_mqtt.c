@@ -148,6 +148,20 @@ static void announce_all(void)
     cJSON_AddStringToObject(j, "icon", "mdi:bluetooth-connect");
     announce("button", "bt_pair", "Bluetooth pairing", j);
 
+    {   /* playback buttons: they act on whatever is playing, or played last */
+        static const char *const b[][3] = {
+            { "play_pause", "Play / pause", "mdi:play-pause" }, { "stop", "Stop", "mdi:stop" },
+            { "next", "Next", "mdi:skip-next" }, { "previous", "Previous", "mdi:skip-previous" } };
+        for (int i = 0; i < 4; i++) {
+            j = cJSON_CreateObject();
+            cmd_topic(j, "transport");
+            cJSON_AddStringToObject(j, "payload_press", b[i][0]);
+            cJSON_AddStringToObject(j, "icon", b[i][2]);
+            char obj[24]; snprintf(obj, sizeof(obj), "tr_%s", b[i][0]);
+            announce("button", obj, b[i][1], j);
+        }
+    }
+    sensor("playback", "Playback", "{{ value_json.playback }}", NULL, NULL);
     sensor("playing", "Song", "{{ value_json.song }}", NULL, NULL);
     sensor("artist", "Performer", "{{ value_json.artist }}", NULL, NULL);
     sensor("station", "Station", "{{ value_json.station }}", NULL, NULL);
@@ -195,6 +209,8 @@ static void publish_state(void)
     if (rs->playing && rs->preset >= 0) snprintf(radio, sizeof(radio), "%d %s", rs->preset + 1, c->radio[rs->preset].name[0] ? c->radio[rs->preset].name : "Station");
     cJSON_AddStringToObject(j, "radio", radio);
     cJSON_AddStringToObject(j, "source", rs->playing ? "radio" : (st.source ? st.source : "idle"));
+    cJSON_AddStringToObject(j, "playback", st.playing ? "playing" : (st.ctl_source && st.ctl_source[0]) ? "paused" : "idle");
+    cJSON_AddStringToObject(j, "control_source", st.ctl_source ? st.ctl_source : "");
     cJSON_AddStringToObject(j, "song", rs->playing ? rs->song : st.title);
     cJSON_AddStringToObject(j, "artist", rs->playing ? rs->artist : st.artist);
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
@@ -237,6 +253,18 @@ static void on_command(const char *what, const char *v)
     else if (!strcmp(what, "mute") && pf->set_mute) pf->set_mute(!strcmp(v, "ON"));
     else if (!strcmp(what, "room") && pf->set_room_on) pf->set_room_on(!strcmp(v, "ON"));
     else if (!strcmp(what, "bt_pair") && pf->bt_pair) pf->bt_pair();
+    else if (!strcmp(what, "transport") && pf->transport) {
+        /* play_pause, play, pause, stop, next, previous; or "seek 30000", "shuffle 1", "repeat 2" */
+        static const char *tn[] = { "play_pause", "play", "pause", "stop", "next", "previous", "shuffle", "repeat", "seek" };
+        char w[16]; int32_t arg = 0;
+        const char *sp = strchr(v, ' ');
+        size_t n = sp ? (size_t)(sp - v) : strlen(v);
+        if (n >= sizeof(w)) n = sizeof(w) - 1;
+        memcpy(w, v, n); w[n] = 0;
+        if (sp) arg = atoi(sp + 1);
+        for (int i = 0; i < (int)(sizeof(tn) / sizeof(tn[0])); i++)
+            if (!strcmp(w, tn[i])) { pf->transport((zc_transport_t)i, arg); break; }
+    }
     else if (!strcmp(what, "balance")) {
         zc_settings_t *c = malloc(sizeof(*c));
         if (!c) return;

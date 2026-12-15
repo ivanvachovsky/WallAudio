@@ -4,6 +4,7 @@
  * the saved one has not been reachable for 5 minutes since start-up. The box keeps retrying the
  * saved network while the hotspot is up.
  */
+#include "esp_sntp.h"
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -204,6 +205,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_state = ZC_WIFI_CONNECTED;
         s_retry = 0;
         s_ever_connected = true;
+        if (!esp_sntp_enabled()) {                            /* the clock, for "played 5 min ago" */
+            esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+            esp_sntp_setservername(0, "pool.ntp.org");
+            esp_sntp_init();
+        }
         xEventGroupSetBits(s_ev, EV_GOT_IP);
         esp_wifi_set_rssi_threshold(ROAM_RSSI);
         wifi_ap_record_t ap = {0};

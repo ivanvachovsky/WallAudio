@@ -377,6 +377,9 @@ static void radio_task(void *arg)
     }
 }
 
+static volatile int s_last_preset = -1;
+int zc_radio_last_preset(void) { return s_last_preset; }
+
 esp_err_t zc_radio_play_preset(int idx)
 {
     if (idx < 0 || idx >= ZC_PRESETS) return ESP_ERR_INVALID_ARG;
@@ -387,8 +390,26 @@ esp_err_t zc_radio_play_preset(int idx)
     free(c);
     if (empty) return ESP_ERR_NOT_FOUND;
     cmd_t m = { .preset = idx };
+    s_last_preset = idx;
     xQueueSend(s_q, &m, pdMS_TO_TICKS(100));
     return ESP_OK;
+}
+
+/* the next or previous saved station, wrapping around; skips empty slots */
+esp_err_t zc_radio_step(int dir)
+{
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) return ESP_ERR_NO_MEM;
+    zc_settings_get(c);
+    int cur = s_st.preset >= 0 ? s_st.preset : s_last_preset;
+    int pick = -1;
+    for (int k = 1; k <= ZC_PRESETS; k++) {
+        int i = ((cur < 0 ? (dir > 0 ? -1 : 0) : cur) + dir * k + ZC_PRESETS * 2) % ZC_PRESETS;
+        if (c->radio[i].url[0]) { pick = i; break; }
+    }
+    free(c);
+    if (pick < 0) return ESP_ERR_NOT_FOUND;
+    return zc_radio_play_preset(pick);
 }
 
 esp_err_t zc_radio_play_url(const char *url)

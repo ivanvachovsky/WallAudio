@@ -95,6 +95,8 @@ typedef struct {
     uint32_t src_rate;
     uint8_t  phone_vol;
     char     title[64], artist[64];
+    uint32_t dur_ms, pos_ms;      /* from the phone, 0 = unknown; pos_ms was true at pos_at_us */
+    int64_t  pos_at_us;
     uint32_t frames_bad;
     uint32_t bytes_rx;        /* everything received from the chip since start */
     uint32_t underruns, overruns; int32_t ppm; uint16_t fill_pct;
@@ -131,6 +133,14 @@ bool        spin_connected(void);
 #define SPIN_OWN_RADIO 0
 #define SPIN_OWN_BT    1
 void        spin_own_source(int which, bool on);  /* the box plays its own source: Sendspin steps aside */
+typedef struct {
+    bool connected, group_playing, shuffle;
+    uint8_t repeat;                     /* 0 off, 1 one, 2 all */
+    uint16_t caps;                      /* ZC_CAP(ZC_TR_...) the server allows */
+    uint32_t pos_ms, dur_ms, seek_max_ms;
+} spin_ctl_t;
+void        spin_command(int zc_transport, int32_t arg);    /* sent to the music server */
+void        spin_get_ctl(spin_ctl_t *out);
 void        spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn);
 void        net_set_volume(int pct);    /* from the music server: like the keys, saved and reported */
 void        net_set_mute(bool mute);

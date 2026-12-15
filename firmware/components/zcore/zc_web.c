@@ -11,6 +11,7 @@
  *   POST /api/update       raw firmware .bin: written to the spare slot, then restart
  *   POST /api/reboot
  */
+#include <time.h>
 #include <string.h>
 #include <stdlib.h>
 #include "zcore.h"
@@ -97,6 +98,29 @@ static esp_err_t h_404(httpd_req_t *r, httpd_err_code_t err)
     return httpd_resp_send(r, NULL, 0);
 }
 
+/* ---------- recent plays ---------- */
+static esp_err_t h_recent(httpd_req_t *r)
+{
+    zc_recent_t *l = heap_caps_malloc(sizeof(zc_recent_t) * ZC_RECENT, MALLOC_CAP_SPIRAM);
+    if (!l) return httpd_resp_send_500(r);
+    size_t n = zc_recent_get(l, ZC_RECENT);
+    time_t now = time(NULL);
+    cJSON *a = cJSON_CreateArray();
+    for (size_t i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "source", l[i].source);
+        cJSON_AddStringToObject(e, "title", l[i].title);
+        cJSON_AddStringToObject(e, "sub", l[i].sub);
+        cJSON_AddStringToObject(e, "art", l[i].art);
+        cJSON_AddNumberToObject(e, "preset", l[i].preset);
+        /* seconds ago, -1 if the time is not known */
+        cJSON_AddNumberToObject(e, "ago_s", l[i].t && now > 1700000000 ? (double)(now - l[i].t) : -1);
+        cJSON_AddItemToArray(a, e);
+    }
+    free(l);
+    return send_json(r, a);
+}
+
 /* ---------- state ---------- */
 static esp_err_t h_state(httpd_req_t *r)
 {
@@ -145,6 +169,21 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(j, "station", rs->playing ? rs->station : "");
     cJSON_AddStringToObject(j, "album", rs->playing ? rs->album : st.album);
     cJSON_AddStringToObject(j, "art", rs->playing ? rs->art : st.art);
+    {   /* playback: which source the buttons act on, what they can do, where the track is */
+        cJSON *p = cJSON_AddObjectToObject(j, "playback");
+        cJSON_AddStringToObject(p, "source", st.ctl_source ? st.ctl_source : "");
+        cJSON_AddBoolToObject(p, "playing", st.playing);
+        static const char *tn[] = { "play_pause", "play", "pause", "stop", "next", "previous", "shuffle", "repeat", "seek" };
+        cJSON *c = cJSON_AddArrayToObject(p, "can");
+        for (int i = 0; i < (int)(sizeof(tn) / sizeof(tn[0])); i++)
+            if (st.caps & ZC_CAP(i)) cJSON_AddItemToArray(c, cJSON_CreateString(tn[i]));
+        cJSON_AddBoolToObject(p, "shuffle", st.shuffle);
+        static const char *rn[] = { "off", "one", "all" };
+        cJSON_AddStringToObject(p, "repeat", rn[st.repeat < 3 ? st.repeat : 0]);
+        cJSON_AddNumberToObject(p, "pos_ms", st.pos_ms);
+        cJSON_AddNumberToObject(p, "dur_ms", st.dur_ms);
+        cJSON_AddNumberToObject(p, "seek_max_ms", st.seek_max_ms);
+    }
     if (st.has_power) {
         cJSON *p = cJSON_AddObjectToObject(j, "power");
         cJSON_AddNumberToObject(p, "supply_v", st.supply_v);
@@ -304,6 +343,14 @@ static esp_err_t h_control(httpd_req_t *r)
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "mute")) && pf->set_mute) pf->set_mute(cJSON_IsTrue(v));
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "room_on")) && pf->set_room_on) pf->set_room_on(cJSON_IsTrue(v));
     if (cJSON_IsTrue(cJSON_GetObjectItem(j, "bt_pair")) && pf->bt_pair) pf->bt_pair();
+    if (cJSON_IsString(v = cJSON_GetObjectItem(j, "transport")) && pf->transport) {
+        /* {"transport":"next"}  {"transport":"shuffle","value":1}  {"transport":"seek","value":30000} */
+        static const char *tn[] = { "play_pause", "play", "pause", "stop", "next", "previous", "shuffle", "repeat", "seek" };
+        cJSON *a = cJSON_GetObjectItem(j, "value");
+        int32_t arg = cJSON_IsNumber(a) ? (int32_t)a->valuedouble : 0;
+        for (int i = 0; i < (int)(sizeof(tn) / sizeof(tn[0])); i++)
+            if (!strcmp(v->valuestring, tn[i])) { pf->transport((zc_transport_t)i, arg); break; }
+    }
     if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "tone_hz")) && pf->test_tone) {   /* measurement */
         cJSON *d = cJSON_GetObjectItem(j, "tone_dbfs");
         pf->test_tone((float)v->valuedouble, cJSON_IsNumber(d) ? (float)d->valuedouble : -30.0f);
@@ -502,7 +549,7 @@ void zc_web_start(void)
 {
     httpd_handle_t srv = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 20;
+    cfg.max_uri_handlers = 24;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 7;
@@ -514,6 +561,7 @@ void zc_web_start(void)
         { .uri = "/api/settings", .method = HTTP_GET, .handler = h_settings_get, .user_ctx = NULL },
         { .uri = "/api/settings", .method = HTTP_POST, .handler = h_settings_post, .user_ctx = NULL },
         { .uri = "/api/control", .method = HTTP_POST, .handler = h_control, .user_ctx = NULL },
+        { .uri = "/api/recent", .method = HTTP_GET, .handler = h_recent, .user_ctx = NULL },
         { .uri = "/api/radio", .method = HTTP_POST, .handler = h_radio, .user_ctx = NULL },
         { .uri = "/api/scan", .method = HTTP_GET, .handler = h_scan, .user_ctx = NULL },
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = h_wifi, .user_ctx = NULL },

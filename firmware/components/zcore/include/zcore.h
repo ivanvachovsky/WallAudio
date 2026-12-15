@@ -47,6 +47,15 @@ extern const char *const zc_eq_names[ZC_EQ_CUSTOM + 1];
 extern const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS];
 extern const uint16_t zc_eq_freqs[ZC_EQ_BANDS];
 
+/* Playback buttons. Each source does what it can; the platform reports which ones work right now. */
+typedef enum {
+    ZC_TR_PLAY_PAUSE = 0, ZC_TR_PLAY, ZC_TR_PAUSE, ZC_TR_STOP, ZC_TR_NEXT, ZC_TR_PREV,
+    ZC_TR_SHUFFLE,                 /* arg 0 off, 1 on */
+    ZC_TR_REPEAT,                  /* arg 0 off, 1 one, 2 all */
+    ZC_TR_SEEK,                    /* arg: position in ms */
+} zc_transport_t;
+#define ZC_CAP(t) (1u << (t))
+
 /* What the box is doing, filled in by the platform for the web page and Home Assistant. */
 typedef struct {
     int   volume;                 /* % */
@@ -62,6 +71,13 @@ typedef struct {
     uint32_t bt_raw[8];                         /* first 4 frames of the last block from the chip (test) */
     uint32_t bt_bytes_rx, bt_frames_bad;      /* link health */   /* Bluetooth chip: running and stored firmware; empty = no such chip */
     bool  mic_on;
+    /* playback: the source the buttons act on (the one playing, or the last one if paused) */
+    const char *ctl_source;       /* "radio", "Music Assistant", "bluetooth", or "" */
+    bool  playing;
+    uint16_t caps;                /* ZC_CAP(ZC_TR_...) bits that work now */
+    bool  shuffle; uint8_t repeat;
+    uint32_t pos_ms, dur_ms;      /* 0 = unknown */
+    uint32_t seek_max_ms;
 } zc_state_t;
 
 typedef enum { ZC_CODEC_UNKNOWN = 0, ZC_CODEC_MP3, ZC_CODEC_AAC } zc_codec_t;
@@ -87,6 +103,7 @@ typedef struct {
        the "btfw" partition through /api/update; the platform installs it if needed. */
     void (*companion_fw_stored)(void);
     void (*test_tone)(float hz, float dbfs);              /* hz 0 = off; mixed in before the EQ */
+    void (*transport)(zc_transport_t cmd, int32_t arg);
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;
@@ -126,6 +143,19 @@ typedef struct {
     char error[64];
 } zc_radio_status_t;
 void      zc_radio_status(zc_radio_status_t *out);
+int       zc_radio_last_preset(void);                  /* the station last played, -1 if none */
+esp_err_t zc_radio_step(int dir);                      /* next (+1) or previous (-1) saved station */
+
+/* Recent plays, kept on the box */
+#define ZC_RECENT 20
+typedef struct {
+    uint32_t t;                   /* unix time, 0 if the clock was not set yet */
+    char  source[16];             /* "radio", "Music Assistant", "bluetooth" */
+    int8_t preset;                /* radio: the saved station, -1 otherwise */
+    char  title[64], sub[64];     /* radio: station and last song; others: song and artist */
+    char  art[160];
+} zc_recent_t;
+size_t    zc_recent_get(zc_recent_t *out, size_t max);    /* newest first */
 
 /* internal (between zcore files) */
 void zc_wifi_start(void);
@@ -134,6 +164,7 @@ void zc_mqtt_start(void);
 void zc_mqtt_restart(void);
 void zc_mqtt_reannounce(void);
 void zc_radio_init(void);
+void zc_recent_init(void);
 const zc_platform_t *zc_platform(void);
 const char *zc_product(void);
 void zc_device_id(char *out, size_t n);                /* "zumungo_a1b2c3" */

@@ -19,6 +19,104 @@ static bool s_room_on = true;
 static bool s_radio_on;
 static esp_timer_handle_t s_save_vol, s_restart;
 
+/* Which source the playback buttons act on: the one playing, else the one that played last. */
+typedef enum { SRC_NONE, SRC_RADIO, SRC_SPIN, SRC_BT, SRC_SLIM } src_t;
+static volatile src_t s_last_src = SRC_NONE;
+
+static src_t active_src(const bt_status_t *b)
+{
+    if (s_radio_on) return SRC_RADIO;
+    if (spin_playing()) return SRC_SPIN;
+    if (b->streaming) return SRC_BT;
+    if (slim_playing()) return SRC_SLIM;
+    return SRC_NONE;
+}
+
+/* the source the buttons control, and whether it is playing */
+static src_t ctl_src(const bt_status_t *b, bool *playing)
+{
+    src_t a = active_src(b);
+    *playing = a != SRC_NONE;
+    if (a != SRC_NONE) { s_last_src = a; return a; }
+    src_t l = s_last_src;
+    if (l == SRC_SPIN && !spin_connected()) l = SRC_NONE;
+    if (l == SRC_BT && !(b->state == ZL_ST_CONNECTED || b->state == ZL_ST_STREAMING)) l = SRC_NONE;
+    if (l == SRC_RADIO && zc_radio_last_preset() < 0) l = SRC_NONE;
+    if (l == SRC_SLIM) l = SRC_NONE;                   /* the fallback player cannot be resumed from here */
+    return l;
+}
+
+static void fill_playback(zc_state_t *s, const bt_status_t *b)
+{
+    bool playing;
+    src_t c = ctl_src(b, &playing);
+    s->playing = playing;
+    s->ctl_source = c == SRC_RADIO ? "radio" : (c == SRC_SPIN || c == SRC_SLIM) ? "Music Assistant" : c == SRC_BT ? "bluetooth" : "";
+    const uint16_t pp = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PLAY) | ZC_CAP(ZC_TR_PAUSE);
+    switch (c) {
+    case SRC_RADIO:
+        s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
+        break;
+    case SRC_SPIN: {
+        spin_ctl_t k; spin_get_ctl(&k);
+        s->caps = k.caps;
+        if (k.caps & (ZC_CAP(ZC_TR_PLAY) | ZC_CAP(ZC_TR_PAUSE))) s->caps |= ZC_CAP(ZC_TR_PLAY_PAUSE);
+        s->shuffle = k.shuffle; s->repeat = k.repeat;
+        s->dur_ms = k.dur_ms; s->pos_ms = k.dur_ms ? k.pos_ms : 0;
+        s->seek_max_ms = k.seek_max_ms;
+        if (!playing && !s->title[0])
+            spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
+        break;
+    }
+    case SRC_BT:
+        s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
+        s->dur_ms = b->dur_ms;
+        if (b->pos_at_us) {
+            int64_t p = (int64_t)b->pos_ms + (playing ? (esp_timer_get_time() - b->pos_at_us) / 1000 : 0);
+            if (b->dur_ms && p > b->dur_ms) p = b->dur_ms;
+            s->pos_ms = (uint32_t)p;
+        }
+        if (!playing && !s->title[0]) { strlcpy(s->title, b->title, sizeof(s->title)); strlcpy(s->artist, b->artist, sizeof(s->artist)); }
+        break;
+    case SRC_SLIM:
+        s->caps = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PAUSE) | ZC_CAP(ZC_TR_STOP);
+        break;
+    default:
+        s->caps = 0;
+    }
+}
+
+static void transport(zc_transport_t cmd, int32_t arg)
+{
+    bt_status_t b; btlink_get(&b);
+    bool playing;
+    src_t c = ctl_src(&b, &playing);
+    if (cmd == ZC_TR_PLAY_PAUSE) cmd = playing ? ZC_TR_PAUSE : ZC_TR_PLAY;
+    ESP_LOGI(TAG, "button %d for source %d", cmd, c);
+    switch (c) {
+    case SRC_RADIO:
+        if (cmd == ZC_TR_PLAY) zc_radio_play_preset(zc_radio_last_preset());
+        else if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) zc_radio_stop();
+        else if (cmd == ZC_TR_NEXT) zc_radio_step(1);
+        else if (cmd == ZC_TR_PREV) zc_radio_step(-1);
+        break;
+    case SRC_SPIN:
+        spin_command(cmd, arg);
+        break;
+    case SRC_BT:
+        if (cmd == ZC_TR_PLAY) btlink_cmd(ZL_CMD_PLAY);
+        else if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) btlink_cmd(ZL_CMD_PAUSE);
+        else if (cmd == ZC_TR_NEXT) btlink_cmd(ZL_CMD_NEXT);
+        else if (cmd == ZC_TR_PREV) btlink_cmd(ZL_CMD_PREV);
+        break;
+    case SRC_SLIM:
+        if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) slim_pause();
+        break;
+    default: break;
+    }
+    zc_notify();
+}
+
 static void get_state(zc_state_t *s)
 {
     power_reading_t p; power_read(&p);
@@ -46,6 +144,7 @@ static void get_state(zc_state_t *s)
     s->bt_in_db = audio_bt_in_peak_dbfs();
     audio_bt_raw(s->bt_raw);
     s->mic_on = mic_is_on();
+    fill_playback(s, &b);
 }
 
 static void save_volume(void *arg)
@@ -129,6 +228,7 @@ static const zc_platform_t s_pf = {
     .get_levels = get_levels,
     .companion_fw_stored = btlink_package_stored,
     .test_tone = audio_tone,
+    .transport = transport,
 };
 
 uint32_t net_audio_rate(void) { return s_rate_at_boot ? s_rate_at_boot : 48000; }

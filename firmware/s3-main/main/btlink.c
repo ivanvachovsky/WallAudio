@@ -6,6 +6,8 @@
  * stored, we ask the chip for its version; if it differs we flash it through its ROM bootloader
  * (EN + IO0 driven by the S3) using Espressif's esp-serial-flasher.
  */
+#include "esp_timer.h"
+#include <stdlib.h>
 #include <string.h>
 #include "zamp.h"
 #include "board.h"
@@ -118,6 +120,9 @@ static void on_frame(uint8_t type, const uint8_t *p, size_t n, void *ctx)
     case ZL_META:
         if (n >= 1 && p[0] == ZL_META_TITLE) copy_str(s_st.title, sizeof(s_st.title), p + 1, n - 1);
         if (n >= 1 && p[0] == ZL_META_ARTIST) copy_str(s_st.artist, sizeof(s_st.artist), p + 1, n - 1);
+        if (n >= 1 && p[0] == ZL_META_TITLE) { s_st.pos_ms = 0; s_st.pos_at_us = 0; }       /* a new track */
+        if (n >= 2 && p[0] == ZL_META_DURATION) { char t[16]; copy_str(t, sizeof(t), p + 1, n - 1); s_st.dur_ms = (uint32_t)strtoul(t, NULL, 10); }
+        if (n >= 5 && p[0] == ZL_META_POS) { memcpy(&s_st.pos_ms, p + 1, 4); s_st.pos_at_us = esp_timer_get_time(); notify = false; }
         break;
     case ZL_STATS:
         if (n >= sizeof(zl_stats_t)) {

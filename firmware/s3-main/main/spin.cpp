@@ -63,6 +63,10 @@ static PlayerRole *s_player;
 static ControllerRole *s_ctrl;
 static SemaphoreHandle_t s_md_lock;
 static char s_title[96], s_artist[64], s_album[64], s_art[200];
+/* controller side, copied out of the library on its own task every 200 ms (under s_md_lock) */
+static spin_ctl_t s_ctl;
+static QueueHandle_t s_cmd_q;                     /* spin_cmd_t from the page, keys, Home Assistant */
+typedef struct { int cmd; int32_t arg; } spin_cmd_t;
 
 /* ---------------- audio task side ---------------- */
 static std::atomic<uint32_t> s_stat_used{0}, s_stat_dry{0};
@@ -255,6 +259,7 @@ static void spin_task(void *arg)
     s_player = &player;
     s_ctrl = &s_client->add_controller();
     auto &meta = s_client->add_metadata();
+    MetadataRole *md = &meta;
 
     player.set_listener(&s_player_l);
     meta.set_listener(&s_meta_l);
@@ -278,8 +283,60 @@ static void spin_task(void *arg)
     for (;;) {
         s_client->loop();
         int64_t now = esp_timer_get_time();
+        /* buttons: sent from this task, the only one that may talk to the library */
+        spin_cmd_t c;
+        while (s_cmd_q && xQueueReceive(s_cmd_q, &c, 0) == pdTRUE && s_client->is_connected()) {
+            ClientCommandControllerObject o{};
+            bool ok = true;
+            switch (c.cmd) {
+            case ZC_TR_PLAY:    o.command = SendspinControllerCommand::PLAY; break;
+            case ZC_TR_PAUSE:   o.command = SendspinControllerCommand::PAUSE; break;
+            case ZC_TR_STOP:    o.command = SendspinControllerCommand::STOP; break;
+            case ZC_TR_NEXT:    o.command = SendspinControllerCommand::NEXT; break;
+            case ZC_TR_PREV:    o.command = SendspinControllerCommand::PREVIOUS; break;
+            case ZC_TR_SHUFFLE: o.command = c.arg ? SendspinControllerCommand::SHUFFLE : SendspinControllerCommand::UNSHUFFLE; break;
+            case ZC_TR_REPEAT:  o.command = c.arg == 1 ? SendspinControllerCommand::REPEAT_ONE :
+                                            c.arg == 2 ? SendspinControllerCommand::REPEAT_ALL : SendspinControllerCommand::REPEAT_OFF; break;
+            case ZC_TR_SEEK:    o.command = SendspinControllerCommand::SEEK; o.position_ms = (uint32_t)(c.arg < 0 ? 0 : c.arg); break;
+            default: ok = false;
+            }
+            if (ok) { s_ctrl->send_command(o); ESP_LOGI(TAG, "command %d sent to the music server", c.cmd); }
+        }
         if (now >= next_check) {
             next_check = now + 200000;
+            {   /* what the server's controller allows, and where the track is */
+                const ServerStateControllerObject &cs = s_ctrl->get_controller_state();
+                spin_ctl_t k = {};
+                k.connected = s_client->is_connected();
+                for (auto sc : cs.supported_commands) {
+                    switch (sc) {
+                    case SendspinControllerCommand::PLAY:     k.caps |= ZC_CAP(ZC_TR_PLAY); break;
+                    case SendspinControllerCommand::PAUSE:    k.caps |= ZC_CAP(ZC_TR_PAUSE); break;
+                    case SendspinControllerCommand::STOP:     k.caps |= ZC_CAP(ZC_TR_STOP); break;
+                    case SendspinControllerCommand::NEXT:     k.caps |= ZC_CAP(ZC_TR_NEXT); break;
+                    case SendspinControllerCommand::PREVIOUS: k.caps |= ZC_CAP(ZC_TR_PREV); break;
+                    case SendspinControllerCommand::SHUFFLE:
+                    case SendspinControllerCommand::UNSHUFFLE: k.caps |= ZC_CAP(ZC_TR_SHUFFLE); break;
+                    case SendspinControllerCommand::REPEAT_OFF:
+                    case SendspinControllerCommand::REPEAT_ONE:
+                    case SendspinControllerCommand::REPEAT_ALL: k.caps |= ZC_CAP(ZC_TR_REPEAT); break;
+                    case SendspinControllerCommand::SEEK:     k.caps |= ZC_CAP(ZC_TR_SEEK); break;
+                    default: break;
+                    }
+                }
+                k.shuffle = cs.shuffle;
+                k.repeat = cs.repeat == SendspinRepeatMode::ONE ? 1 : cs.repeat == SendspinRepeatMode::ALL ? 2 : 0;
+                k.seek_max_ms = cs.seek_max_ms.value_or(0);
+                k.pos_ms = md->get_track_progress_ms();
+                k.dur_ms = md->get_track_duration_ms();
+                auto ps = s_client->get_group_state().playback_state;
+                k.group_playing = ps && *ps == SendspinPlaybackState::PLAYING;
+                static uint16_t last_caps = 0xFFFF;
+                if (k.caps != last_caps) { last_caps = k.caps; ESP_LOGI(TAG, "music server allows buttons 0x%03x", k.caps); }
+                xSemaphoreTake(s_md_lock, portMAX_DELAY);
+                s_ctl = k;
+                xSemaphoreGive(s_md_lock);
+            }
             if (!announced && zc_wifi_state() == ZC_WIFI_CONNECTED) {
                 mdns_txt_item_t txt[] = { { "path", "/sendspin" } };
                 char inst[48]; zc_full_name(inst, sizeof(inst));
@@ -348,6 +405,7 @@ esp_err_t spin_init(uint32_t out_rate)
 {
     s_out_rate = out_rate;
     s_md_lock = xSemaphoreCreateMutex();
+    s_cmd_q = xQueueCreate(8, sizeof(spin_cmd_t));
     s_ring.buf = (float (*)[2])heap_caps_calloc(RING_FRAMES, sizeof(float) * 2, MALLOC_CAP_SPIRAM);
     if (!s_ring.buf) return ESP_ERR_NO_MEM;
     s_ring.mask = RING_FRAMES - 1;
@@ -366,6 +424,20 @@ void spin_own_source(int which, bool on)
 {
     uint8_t bit = (uint8_t)(1u << which);
     if (on) s_own |= bit; else s_own &= (uint8_t)~bit;
+}
+
+void spin_command(int cmd, int32_t arg)
+{
+    spin_cmd_t c = { cmd, arg };
+    if (s_cmd_q) xQueueSend(s_cmd_q, &c, 0);
+}
+
+void spin_get_ctl(spin_ctl_t *out)
+{
+    if (!s_md_lock) { memset(out, 0, sizeof(*out)); return; }
+    xSemaphoreTake(s_md_lock, portMAX_DELAY);
+    *out = s_ctl;
+    xSemaphoreGive(s_md_lock);
 }
 
 void spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn)

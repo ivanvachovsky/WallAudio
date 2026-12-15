@@ -49,7 +49,11 @@ enum {
 };
 
 typedef enum { ZL_ST_IDLE = 0, ZL_ST_PAIRING, ZL_ST_CONNECTED, ZL_ST_STREAMING, ZL_ST_ASLEEP } zl_state_t;
-typedef enum { ZL_META_TITLE = 1, ZL_META_ARTIST, ZL_META_ALBUM } zl_meta_t;
+typedef enum {
+    ZL_META_TITLE = 1, ZL_META_ARTIST, ZL_META_ALBUM,
+    ZL_META_DURATION,      /* text: track length in ms, as the phone gives it */
+    ZL_META_POS,           /* u32 LE: position in ms, sent about once a second while playing */
+} zl_meta_t;
 
 typedef struct __attribute__((packed)) {
     uint32_t underruns;    /* I2S blocks sent as silence while streaming */

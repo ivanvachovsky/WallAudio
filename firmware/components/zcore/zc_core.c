@@ -275,6 +275,7 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product)
     zc_wifi_start();
     zc_web_start();
     zc_radio_init();
+    zc_recent_init();
     zc_mqtt_start();
     xTaskCreate(mark_valid_task, "zc_valid", 2560, NULL, 1, NULL);
     return ESP_OK;

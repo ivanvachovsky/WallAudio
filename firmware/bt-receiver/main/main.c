@@ -215,18 +215,27 @@ static void ct_cb(esp_avrc_ct_cb_event_t ev, esp_avrc_ct_cb_param_t *p)
     case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT:
         s_peer_caps.bits = p->get_rn_caps_rsp.evt_set.bits;
         ct_register(ESP_AVRC_RN_TRACK_CHANGE);
-        esp_avrc_ct_send_metadata_cmd(tl(), ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM);
+        if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_peer_caps, ESP_AVRC_RN_PLAY_POS_CHANGED))
+            esp_avrc_ct_send_register_notification_cmd(tl(), ESP_AVRC_RN_PLAY_POS_CHANGED, 1);   /* every second */
+        esp_avrc_ct_send_metadata_cmd(tl(), ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM | ESP_AVRC_MD_ATTR_PLAYING_TIME);
         break;
     case ESP_AVRC_CT_CHANGE_NOTIFY_EVT:
         if (p->change_ntf.event_id == ESP_AVRC_RN_TRACK_CHANGE) {
-            esp_avrc_ct_send_metadata_cmd(tl(), ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM);
+            esp_avrc_ct_send_metadata_cmd(tl(), ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM | ESP_AVRC_MD_ATTR_PLAYING_TIME);
             ct_register(ESP_AVRC_RN_TRACK_CHANGE);
+        } else if (p->change_ntf.event_id == ESP_AVRC_RN_PLAY_POS_CHANGED) {
+            uint8_t b[5] = { ZL_META_POS };
+            uint32_t ms = p->change_ntf.event_parameter.play_pos;
+            memcpy(b + 1, &ms, 4);
+            send(ZL_META, b, 5);
+            esp_avrc_ct_send_register_notification_cmd(tl(), ESP_AVRC_RN_PLAY_POS_CHANGED, 1);
         }
         break;
     case ESP_AVRC_CT_METADATA_RSP_EVT: {
         uint8_t kind = p->meta_rsp.attr_id == ESP_AVRC_MD_ATTR_TITLE ? ZL_META_TITLE :
                        p->meta_rsp.attr_id == ESP_AVRC_MD_ATTR_ARTIST ? ZL_META_ARTIST :
-                       p->meta_rsp.attr_id == ESP_AVRC_MD_ATTR_ALBUM ? ZL_META_ALBUM : 0;
+                       p->meta_rsp.attr_id == ESP_AVRC_MD_ATTR_ALBUM ? ZL_META_ALBUM :
+                       p->meta_rsp.attr_id == ESP_AVRC_MD_ATTR_PLAYING_TIME ? ZL_META_DURATION : 0;
         if (!kind || p->meta_rsp.attr_length < 0) break;
         uint8_t b[ZLINK_MAX_PAYLOAD];
         size_t n = p->meta_rsp.attr_length;
