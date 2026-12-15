@@ -217,8 +217,10 @@ struct Store : SendspinPersistenceProvider {
 };
 
 struct Events : SendspinClientListener {
-    void on_request_high_performance() override { esp_wifi_set_ps(WIFI_PS_NONE); }
-    void on_release_high_performance() override { esp_wifi_set_ps(WIFI_PS_MIN_MODEM); }
+    /* The box runs on mains power: Wi-Fi power save stays off all the time (zc_wifi), so other
+       sources (AirPlay over UDP above all) never lose packets while the radio dozes. */
+    void on_request_high_performance() override {}
+    void on_release_high_performance() override {}
 };
 
 static Player s_player_l;
