@@ -42,6 +42,7 @@ static void ap_playing(bool on)
     zc_notify();
 }
 static void ap_changed(void) { zc_notify(); }
+static bool ap_sounding(void) { if (!s_ap_playing) return false; ap_status_t a; ap_get(&a); return a.playing; }
 static const ap_host_t s_ap_host = { .name = ap_name, .set_volume = ap_set_volume, .playing = ap_playing, .changed = ap_changed };
 static size_t get_cover(uint8_t *out, size_t cap, char *ctype, size_t ctn) { return ap_art(out, cap, ctype, ctn); }
 
@@ -69,7 +70,7 @@ static volatile src_t s_last_src = SRC_NONE;
 static src_t active_src(const bt_status_t *b)
 {
     if (s_radio_on) return SRC_RADIO;
-    if (s_ap_playing) return SRC_AIRPLAY;
+    if (ap_sounding()) return SRC_AIRPLAY;
     if (spin_playing()) return SRC_SPIN;
     if (b->streaming) return SRC_BT;
     if (slim_playing()) return SRC_SLIM;
@@ -202,7 +203,7 @@ static void get_state(zc_state_t *s)
     s->muted = audio_get_mute();
     s->room_on = amp_state() != AMP_OFF;
     bool spin = !s_radio_on && spin_playing();
-    s->source = s_radio_on ? "radio" : s_ap_playing ? "AirPlay" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
+    s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
     if (spin) spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
     else if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
     s->has_power = true;

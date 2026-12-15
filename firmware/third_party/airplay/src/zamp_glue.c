@@ -41,6 +41,7 @@ static int16_t *s_pull;
 static volatile bool s_active, s_yield, s_flush;
 static volatile int s_src_rate = 44100;
 static volatile uint32_t s_dry;
+static volatile int64_t s_heard_us;      /* last time real (non-silent) audio came through */
 static SemaphoreHandle_t s_lock;
 static ap_status_t s_st;
 static uint8_t *s_art; static size_t s_art_len, s_art_cap; static char s_art_type[24];
@@ -130,7 +131,10 @@ size_t ap_render(float *lr, size_t frames)
     }
     if (rs_fillf(&s_ring) <= RS_HIST) { s_dry++; return 0; }
     uint64_t step = (uint64_t)((double)src / s_out_rate * 4294967296.0);
-    return rs_processf(&s_ring, step, lr, frames);
+    size_t got = rs_processf(&s_ring, step, lr, frames);
+    for (size_t i = 0; i < got * 2; i += 16)          /* a sender that pauses may keep sending silence */
+        if (lr[i] > 1e-4f || lr[i] < -1e-4f) { s_heard_us = esp_timer_get_time(); break; }
+    return got;
 }
 
 /* ---------------- events from the core ---------------- */
@@ -177,6 +181,8 @@ void ap_get(ap_status_t *out)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *out = s_st;
     xSemaphoreGive(s_lock);
+    /* paused by its remote control, a sender may keep the session open and send silence */
+    if (out->playing && esp_timer_get_time() - s_heard_us > 1500000) out->playing = false;
 }
 
 size_t ap_art(uint8_t *out, size_t cap, char *ctype, size_t ctn)
