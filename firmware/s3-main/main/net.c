@@ -128,6 +128,7 @@ static const zc_platform_t s_pf = {
     .get_level = get_level,
     .get_levels = get_levels,
     .companion_fw_stored = btlink_package_stored,
+    .test_tone = audio_tone,
 };
 
 uint32_t net_audio_rate(void) { return s_rate_at_boot ? s_rate_at_boot : 48000; }

@@ -304,6 +304,10 @@ static esp_err_t h_control(httpd_req_t *r)
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "mute")) && pf->set_mute) pf->set_mute(cJSON_IsTrue(v));
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "room_on")) && pf->set_room_on) pf->set_room_on(cJSON_IsTrue(v));
     if (cJSON_IsTrue(cJSON_GetObjectItem(j, "bt_pair")) && pf->bt_pair) pf->bt_pair();
+    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "tone_hz")) && pf->test_tone) {   /* measurement */
+        cJSON *d = cJSON_GetObjectItem(j, "tone_dbfs");
+        pf->test_tone((float)v->valuedouble, cJSON_IsNumber(d) ? (float)d->valuedouble : -30.0f);
+    }
     cJSON_Delete(j);
     zc_notify();
     return send_ok(r);

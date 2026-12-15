@@ -86,6 +86,7 @@ typedef struct {
     /* Optional: a companion-chip firmware package (e.g. the Bluetooth chip's) was just stored in
        the "btfw" partition through /api/update; the platform installs it if needed. */
     void (*companion_fw_stored)(void);
+    void (*test_tone)(float hz, float dbfs);              /* hz 0 = off; mixed in before the EQ */
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;
