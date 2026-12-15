@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "zamp.h"
+#include "esp_heap_caps.h"
 #include "ap_zamp.h"
 #include "zcore.h"
 #include "zlink.h"
@@ -44,9 +45,24 @@ static void ap_changed(void) { zc_notify(); }
 static const ap_host_t s_ap_host = { .name = ap_name, .set_volume = ap_set_volume, .playing = ap_playing, .changed = ap_changed };
 static size_t get_cover(uint8_t *out, size_t cap, char *ctype, size_t ctn) { return ap_art(out, cap, ctype, ctn); }
 
+/* AirPlay starts last, once the box is on the network: whatever happens in it, the box stays
+   reachable and its log can be read. */
+static void ap_start_task(void *arg)
+{
+    while (zc_wifi_state() != ZC_WIFI_CONNECTED) vTaskDelay(pdMS_TO_TICKS(1000));
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    size_t in0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    ESP_LOGI(TAG, "starting AirPlay (%u bytes of internal memory free)", (unsigned)in0);
+    esp_err_t e = ap_start(&s_ap_host, net_audio_rate());
+    if (e == ESP_OK) audio_add_source(ap_render);
+    ESP_LOGI(TAG, "AirPlay %s; internal memory free %u (used %d)", e == ESP_OK ? "running" : esp_err_to_name(e),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (int)(in0 - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    vTaskDelete(NULL);
+}
+
 void net_airplay_start(void)
 {
-    if (ap_start(&s_ap_host, net_audio_rate()) == ESP_OK) audio_add_source(ap_render);
+    xTaskCreate(ap_start_task, "ap_start", 6144, NULL, 3, NULL);   /* internal stack: it saves keys to flash */
 }
 static volatile src_t s_last_src = SRC_NONE;
 

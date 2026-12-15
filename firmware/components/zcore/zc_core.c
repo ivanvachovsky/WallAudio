@@ -237,14 +237,31 @@ const zc_platform_t *zc_platform(void) { return s_pf; }
 const char *zc_product(void) { return s_product; }
 
 /* A new firmware is trusted once it has run 60 s; a crash before that rolls back to the old one. */
+/* New firmware is kept only once it has proved itself on the network: on Wi-Fi with an address for
+   a full minute. If that does not happen within 5 minutes, restart: the bootloader then goes back to
+   the previous firmware, which did work here. (A box with no saved network confirms after a minute.) */
 static void mark_valid_task(void *arg)
 {
-    vTaskDelay(pdMS_TO_TICKS(60000));
     esp_ota_img_states_t st;
     const esp_partition_t *run = esp_ota_get_running_partition();
-    if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
-        esp_ota_mark_app_valid_cancel_rollback();
-        ESP_LOGI(TAG, "new firmware confirmed");
+    if (esp_ota_get_state_partition(run, &st) != ESP_OK || st != ESP_OTA_IMG_PENDING_VERIFY) { vTaskDelete(NULL); return; }
+    int64_t t0 = esp_timer_get_time(), online_since = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        int64_t now = esp_timer_get_time();
+        bool online = zc_wifi_state() == ZC_WIFI_CONNECTED || (zc_wifi_ap_on() && now - t0 > 60000000);
+        if (!online) online_since = 0;
+        else if (!online_since) online_since = now;
+        if (online_since && now - online_since >= 60000000) {
+            esp_ota_mark_app_valid_cancel_rollback();
+            ESP_LOGI(TAG, "new firmware confirmed: it works on the network");
+            break;
+        }
+        if (now - t0 > 300LL * 1000000) {
+            ESP_LOGE(TAG, "new firmware never got onto the network: going back to the previous one");
+            vTaskDelay(pdMS_TO_TICKS(500));
+            esp_restart();
+        }
     }
     vTaskDelete(NULL);
 }
