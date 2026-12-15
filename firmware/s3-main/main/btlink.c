@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "zamp.h"
+#include "ap_zamp.h"
 #include "board.h"
 #include "zlink.h"
 #include "zcore.h"
@@ -145,7 +146,7 @@ static void on_frame(uint8_t type, const uint8_t *p, size_t n, void *ctx)
         bool on = n >= 1 && p[0];
         audio_bt_enable(on);
         spin_own_source(SPIN_OWN_BT, on);              /* the phone started: server music steps aside */
-        if (on) { zc_radio_stop(); slim_pause(); }     /* the most recently started source wins */
+        if (on) { zc_radio_stop(); slim_pause(); ap_yield(true); }   /* the most recently started source wins */
     }
     if (type == ZL_VOL && n >= 1) audio_set_volume(((p[0] & 0x7F) * 100 + 63) / 127);   /* phone slider */
     if (notify && s_cb) s_cb();

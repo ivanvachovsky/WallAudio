@@ -104,6 +104,7 @@ typedef struct {
     void (*companion_fw_stored)(void);
     void (*test_tone)(float hz, float dbfs);              /* hz 0 = off; mixed in before the EQ */
     void (*transport)(zc_transport_t cmd, int32_t arg);
+    size_t (*get_cover)(uint8_t *out, size_t cap, char *ctype, size_t ctn);   /* cover sent by the source itself (AirPlay) */
 } zc_platform_t;
 
 typedef enum { ZC_WIFI_SETUP = 0, ZC_WIFI_CONNECTING, ZC_WIFI_CONNECTED } zc_wifi_t;

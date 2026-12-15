@@ -41,7 +41,7 @@ void      audio_set_balance(int bal);  /* -100 left only .. 0 centre .. +100 rig
 bool      audio_get_mute(void);
 void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
 typedef size_t (*audio_src_fn)(float *lr, size_t frames);  /* fills up to frames stereo float frames, returns how many */
-void      audio_add_source(audio_src_fn fn);  /* up to 3 network sources, mixed */
+void      audio_add_source(audio_src_fn fn);  /* up to 8 network sources, mixed */
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
 void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, peak L, peak R */
@@ -132,6 +132,7 @@ bool        spin_playing(void);
 bool        spin_connected(void);
 #define SPIN_OWN_RADIO 0
 #define SPIN_OWN_BT    1
+#define SPIN_OWN_AIRPLAY 2
 void        spin_own_source(int which, bool on);  /* the box plays its own source: Sendspin steps aside */
 typedef struct {
     bool connected, group_playing, shuffle;
@@ -139,6 +140,7 @@ typedef struct {
     uint16_t caps;                      /* ZC_CAP(ZC_TR_...) the server allows */
     uint32_t pos_ms, dur_ms, seek_max_ms;
 } spin_ctl_t;
+void        net_airplay_start(void);              /* AirPlay receiver, after the audio path runs */
 void        spin_command(int zc_transport, int32_t arg);    /* sent to the music server */
 void        spin_get_ctl(spin_ctl_t *out);
 void        spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn);

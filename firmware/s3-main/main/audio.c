@@ -33,7 +33,7 @@ static eq_design_t s_eq, s_eq_next;
 static volatile bool s_eq_pending;
 static int8_t s_eq_db[EQ_BANDS];
 static portMUX_TYPE s_eq_mux = portMUX_INITIALIZER_UNLOCKED;
-#define MAX_SRC 3
+#define MAX_SRC 8
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
 

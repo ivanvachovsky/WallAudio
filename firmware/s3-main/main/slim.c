@@ -306,7 +306,7 @@ static bool ring_push(const uint8_t *d, size_t n, uint32_t gen)
         uint32_t h = s_ring.head;
         for (size_t i = 0; i < k; i++, f++) {
             const uint8_t *p = d + f * fb;
-            float v[2];
+            float v[2] = { 0, 0 };
             for (int c = 0; c < s_s.ch; c++, p += s_s.bytes) {
                 int32_t s = 0;
                 switch (s_s.bytes) {

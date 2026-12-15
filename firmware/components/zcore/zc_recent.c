@@ -107,7 +107,7 @@ static void recent_task(void *arg)
             strlcpy(cur->source, st->ctl_source, sizeof(cur->source));
             strlcpy(cur->title, st->title, sizeof(cur->title));
             strlcpy(cur->sub, st->artist, sizeof(cur->sub));
-            strlcpy(cur->art, st->art, sizeof(cur->art));
+            if (st->art[0] != '/') strlcpy(cur->art, st->art, sizeof(cur->art));   /* "/api/cover" is only the current one */
         }
         int64_t now = esp_timer_get_time();
         if (!cur->source[0]) {

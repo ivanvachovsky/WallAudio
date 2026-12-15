@@ -98,6 +98,27 @@ static esp_err_t h_404(httpd_req_t *r, httpd_err_code_t err)
     return httpd_resp_send(r, NULL, 0);
 }
 
+/* ---------- cover picture sent by the source itself (AirPlay) ---------- */
+static esp_err_t h_cover(httpd_req_t *r)
+{
+    const zc_platform_t *pf = zc_platform();
+    if (!pf || !pf->get_cover) return httpd_resp_send_404(r);
+    const size_t cap = 512 * 1024;
+    uint8_t *b = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!b) return httpd_resp_send_500(r);
+    char ct[24] = "image/jpeg";
+    size_t n = pf->get_cover(b, cap, ct, sizeof(ct));
+    esp_err_t e;
+    if (!n) e = httpd_resp_send_404(r);
+    else {
+        httpd_resp_set_type(r, ct);
+        httpd_resp_set_hdr(r, "Cache-Control", "max-age=3600");   /* the address changes with each cover */
+        e = httpd_resp_send(r, (const char *)b, n);
+    }
+    free(b);
+    return e;
+}
+
 /* ---------- recent plays ---------- */
 static esp_err_t h_recent(httpd_req_t *r)
 {
@@ -562,6 +583,7 @@ void zc_web_start(void)
         { .uri = "/api/settings", .method = HTTP_POST, .handler = h_settings_post, .user_ctx = NULL },
         { .uri = "/api/control", .method = HTTP_POST, .handler = h_control, .user_ctx = NULL },
         { .uri = "/api/recent", .method = HTTP_GET, .handler = h_recent, .user_ctx = NULL },
+        { .uri = "/api/cover", .method = HTTP_GET, .handler = h_cover, .user_ctx = NULL },
         { .uri = "/api/radio", .method = HTTP_POST, .handler = h_radio, .user_ctx = NULL },
         { .uri = "/api/scan", .method = HTTP_GET, .handler = h_scan, .user_ctx = NULL },
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = h_wifi, .user_ctx = NULL },
