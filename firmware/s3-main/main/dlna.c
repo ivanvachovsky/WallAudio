@@ -1527,13 +1527,17 @@ static bool send_event(sub_t *sub, const char *body, size_t blen)
     char host[96]; uint16_t port; const char *path;
     if (!parse_url(sub->cb, host, sizeof(host), &port, &path)) return false;
     int fd = connect_to(host, port, 1500);
-    if (fd < 0) return false;
+    if (fd < 0) { ESP_LOGW(TAG, "event to %s:%u: no connection", host, port); return false; }
     char h[512];
     int n = snprintf(h, sizeof(h), "NOTIFY %s HTTP/1.1\r\nHOST: %s:%u\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\n"
                      "NTS: upnp:propchange\r\nSID: %s\r\nSEQ: %lu\r\nCONTENT-LENGTH: %u\r\nCONNECTION: close\r\n\r\n",
                      path, host, port, sub->sid, (unsigned long)sub->seq, (unsigned)blen);
     bool ok = send_all(fd, h, n) && send_all(fd, body, blen);
-    if (ok) { char rb[32]; int k = recv(fd, rb, sizeof(rb) - 1, 0); if (k > 0) { rb[k] = 0; ok = strstr(rb, " 200") != NULL; } }
+    if (ok) {
+        char rb[32]; int k = recv(fd, rb, sizeof(rb) - 1, 0);
+        if (k > 0) { rb[k] = 0; ok = strstr(rb, " 200") != NULL; if (!ok) { char *e = strchr(rb, '\r'); if (e) *e = 0; ESP_LOGW(TAG, "event to %s:%u: %s", host, port, rb); } }
+        else ESP_LOGW(TAG, "event to %s:%u: no reply", host, port);
+    }
     close(fd);
     sub->seq = sub->seq == 0xFFFFFFFFu ? 1 : sub->seq + 1;
     return ok;
@@ -1634,7 +1638,8 @@ static esp_err_t h_subscribe(httpd_req_t *r)
         uint32_t r1 = esp_random(), r2 = esp_random();
         snprintf(s->sid, sizeof(s->sid), "uuid:%08lx-%04lx-%04lx-%04lx-%08lx%04lx", (unsigned long)r1, (unsigned long)(r2 >> 16), (unsigned long)(r2 & 0xFFFF),
                  (unsigned long)(esp_random() & 0xFFFF), (unsigned long)esp_random(), (unsigned long)(esp_random() & 0xFFFF));
-        ESP_LOGI(TAG, "app subscribed to %s events", svc == 0 ? "transport" : svc == 1 ? "volume" : "connection");
+        char who[64]; strlcpy(who, s->cb + 7, sizeof(who)); char *sl = strchr(who, '/'); if (sl) *sl = 0;
+        ESP_LOGI(TAG, "app at %s subscribed to %s events", who, svc == 0 ? "transport" : svc == 1 ? "volume" : "connection");
     }
     char t[32]; snprintf(t, sizeof(t), "Second-%d", secs);
     char sidc[48]; strlcpy(sidc, s->sid, sizeof(sidc));
