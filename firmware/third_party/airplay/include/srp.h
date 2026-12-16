@@ -32,6 +32,7 @@ typedef struct srp_session {
   uint8_t proof_m2[SRP_SESSION_KEY_BYTES]; // Server proof
   int state;
   bool verified;
+  char password[8];                        // zamp: the setup code used at start (verify must use the same)
 } srp_session_t;
 
 /**

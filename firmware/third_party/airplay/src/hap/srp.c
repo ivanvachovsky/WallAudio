@@ -138,8 +138,11 @@ esp_err_t srp_start(srp_session_t *session, const char *username,
 
   int ret = -1;
 
-  // Generate random salt
-  esp_fill_random(session->salt, SRP_SALT_BYTES);
+  // Generate random salt (zamp: never with a leading zero byte, so the salt hashes the same however it is trimmed)
+  do {
+    esp_fill_random(session->salt, SRP_SALT_BYTES);
+  } while (session->salt[0] == 0);
+  strlcpy(session->password, password, sizeof(session->password));
 
   // Load N and g
   mbedtls_mpi_read_binary(&N, srp_N, sizeof(srp_N));
@@ -318,7 +321,7 @@ esp_err_t srp_verify_client(srp_session_t *session,
     crypto_hash_sha512_init(&state);
     crypto_hash_sha512_update(&state, (const uint8_t *)"Pair-Setup", 10);
     crypto_hash_sha512_update(&state, (const uint8_t *)":", 1);
-    crypto_hash_sha512_update(&state, (const uint8_t *)"3939", 4);
+    crypto_hash_sha512_update(&state, (const uint8_t *)session->password, strlen(session->password));
     crypto_hash_sha512_final(&state, inner_hash);
 
     uint8_t x_hash[64];
@@ -354,7 +357,8 @@ esp_err_t srp_verify_client(srp_session_t *session,
   session->session_key_len = 64;
 
   // Compute expected M1 = H(H(N)^H(g) || H(I) || s || A || B || K)
-  uint8_t expected_m1[64];
+  uint8_t expected_m1[64], expected_m1_padded[64];
+  bool padded = false;
   {
     // H(N)
     uint8_t h_N[64];
@@ -387,18 +391,29 @@ esp_err_t srp_verify_client(srp_session_t *session,
 
     compute_m1(expected_m1, h_Ng_xor, h_I, salt_ptr, salt_len, A_bytes, A_len,
                B_bytes, B_len, session->session_key, 64);
+    /* zamp: the same with A and B at full 384-byte length (a key that starts with a zero byte is
+       hashed padded by some senders); both need the right setup code, so accepting either is safe */
+    compute_m1(expected_m1_padded, h_Ng_xor, h_I, session->salt, SRP_SALT_BYTES, session->client_public_key,
+               SRP_PRIME_BYTES, session->server_public_key, SRP_PRIME_BYTES, session->session_key, 64);
   }
 
   // Verify client proof
   if (memcmp(client_proof, expected_m1, SRP_PROOF_BYTES) != 0) {
-    ESP_LOGE(TAG, "Client proof verification failed");
-    goto cleanup;
+    if (memcmp(client_proof, expected_m1_padded, SRP_PROOF_BYTES) == 0) {
+      ESP_LOGI(TAG, "client proof matched with padded keys");
+      padded = true;
+    } else {
+      ESP_LOGE(TAG, "Client proof verification failed (code %s, A[0] %02x, B[0] %02x)", session->password,
+               session->client_public_key[0], session->server_public_key[0]);
+      goto cleanup;
+    }
   }
 
   memcpy(session->proof_m1, client_proof, SRP_PROOF_BYTES);
   {
     uint8_t A_bytes[SRP_PRIME_BYTES];
     size_t A_len = mpi_to_bytes_min(&A, A_bytes, sizeof(A_bytes));
+    if (padded) { memcpy(A_bytes, session->client_public_key, SRP_PRIME_BYTES); A_len = SRP_PRIME_BYTES; }
 
     crypto_hash_sha512_state state;
     crypto_hash_sha512_init(&state);

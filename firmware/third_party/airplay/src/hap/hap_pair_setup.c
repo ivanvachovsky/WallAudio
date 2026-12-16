@@ -45,6 +45,8 @@ esp_err_t hap_pair_setup_m1(hap_session_t *session, const uint8_t *input,
     transient = (flags[0] & 0x10) != 0;
   }
   session->pair_setup_transient = transient;
+  ESP_LOGI(TAG, "pair-setup M1: %s (flags %s 0x%02x)", transient ? "transient" : "PIN pairing",
+           flags ? "present" : "absent", flags && flags_len ? flags[0] : 0);
 
   if (session->srp) {
     srp_session_free(session->srp);
