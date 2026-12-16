@@ -619,6 +619,11 @@ static struct {
     fmt_t seen_fmt;
     int64_t seen_total;
     uint32_t seen_bitrate;
+    /* FLAC: its STREAMINFO header, to start decoding from the middle of the file */
+    uint8_t flac_hdr[42]; bool flac_ok; uint32_t flac_rate, flac_bs; uint64_t flac_samples;
+    /* WAV: its header up to the samples */
+    uint8_t wav_hdr[256]; uint16_t wav_hdr_n, wav_fb; uint32_t wav_rate, wav_data_off;
+    volatile uint32_t found_dur_ms; volatile bool found_queued;      /* a length learned from the file itself */
 } s_rx;
 
 static TaskHandle_t s_rx_task, s_ctl_task;
@@ -787,6 +792,32 @@ static const char *fmt_name(fmt_t f)
     return n[f];
 }
 
+/* FLAC frame header at b (RFC 9639 9.1): length of a valid header, 0 if not one; *num = frame or sample number */
+static uint8_t crc8(const uint8_t *d, size_t n)
+{
+    uint8_t c = 0;
+    while (n--) { c ^= *d++; for (int i = 0; i < 8; i++) c = c & 0x80 ? (uint8_t)(c << 1) ^ 0x07 : (uint8_t)(c << 1); }
+    return c;
+}
+static size_t flac_frame_at(const uint8_t *b, size_t n, uint64_t *num, bool *variable)
+{
+    if (n < 16 || b[0] != 0xFF || (b[1] & 0xFE) != 0xF8) return 0;
+    uint8_t bs = b[2] >> 4, sr = b[2] & 15, ch = b[3] >> 4, bps = (b[3] >> 1) & 7;
+    if (!bs || sr == 15 || ch > 10 || bps == 3 || (b[3] & 1)) return 0;
+    size_t i = 4;
+    uint8_t c0 = b[i];
+    int extra = c0 < 0x80 ? 0 : c0 >= 0xFE ? 6 : c0 >= 0xFC ? 5 : c0 >= 0xF8 ? 4 : c0 >= 0xF0 ? 3 : c0 >= 0xE0 ? 2 : c0 >= 0xC0 ? 1 : -1;
+    if (extra < 0) return 0;
+    uint64_t v = extra ? (c0 & (0x3F >> extra)) : c0;
+    for (int k = 1; k <= extra; k++) { if ((b[i + k] & 0xC0) != 0x80) return 0; v = v << 6 | (b[i + k] & 0x3F); }
+    i += 1 + extra;
+    if (bs == 6) i += 1; else if (bs == 7) i += 2;
+    if (sr == 12) i += 1; else if (sr == 13 || sr == 14) i += 2;
+    if (i + 1 > n || crc8(b, i) != b[i]) return 0;
+    *num = v; *variable = b[1] & 1;
+    return i + 1;
+}
+
 /* plays one song address into the ring. Returns false if it could not be played at all. */
 static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
 {
@@ -795,10 +826,18 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
     if (!url) return false;
     bool same = !strncmp(s_rx.seen_url, url, sizeof(s_rx.seen_url) - 1);
     int64_t offset = 0;
+    enum { MID_NONE, MID_FLAC, MID_WAV } mid = MID_NONE;   /* fetched from the middle: what has to go in front */
     if (start_ms && same && (s_rx.seen_fmt == F_MP3 || s_rx.seen_fmt == F_AAC) && s_rx.seen_total > 0 && s_rx.seen_bitrate) {
         offset = (int64_t)start_ms * (s_rx.seen_bitrate / 8) / 1000;   /* constant-bitrate estimate */
-        if (offset >= s_rx.seen_total) offset = s_rx.seen_total - 1;
+    } else if (start_ms && same && s_rx.seen_fmt == F_FLAC && s_rx.flac_ok && s_rx.seen_total > 0 && s_rx.flac_samples && s_rx.flac_rate) {
+        double dur = (double)s_rx.flac_samples * 1000.0 / s_rx.flac_rate;
+        offset = (int64_t)(start_ms / dur * s_rx.seen_total);       /* close; the frame found there says exactly where */
+        mid = MID_FLAC;
+    } else if (start_ms && same && s_rx.seen_fmt == F_WAV && s_rx.wav_hdr_n && s_rx.wav_fb && s_rx.wav_rate) {
+        offset = s_rx.wav_data_off + (int64_t)((uint64_t)start_ms * s_rx.wav_rate / 1000) * s_rx.wav_fb;
+        mid = MID_WAV;
     }
+    if (offset && s_rx.seen_total > 0 && offset >= s_rx.seen_total) offset = s_rx.seen_total - 1;
     s_pcm.skip = 0;
     hc_t *c = ps_calloc(1, sizeof(hc_t));
     if (!c) { free(url); return false; }
@@ -821,14 +860,46 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
         if (c->status != 200 && c->status != 206) { ESP_LOGW(TAG, "song server said %d", c->status); hc_close(c); s_rx.fd = -1; break; }
         if (from > 0 && c->status == 200) {
             if (got) { hc_close(c); s_rx.fd = -1; break; }        /* cannot resume this one */
-            offset = 0;                                          /* no byte ranges: decode from the start and skip */
+            offset = 0; mid = MID_NONE;                          /* no byte ranges: decode from the start and skip */
         }
         if (total < 0) total = c->total >= 0 ? c->total : c->length;
         if (first && fmt == F_NONE) {
-            int k = hc_read(c, buf, 64);                         /* peek at the first bytes */
+            int k = hc_read(c, buf, 512);                        /* peek at the first bytes */
             if (k <= 0) { hc_close(c); s_rx.fd = -1; continue; }
-            fmt = fmt_from(c->ctype, url, buf, k);
-            if (fmt == F_NONE && offset) fmt = s_rx.seen_fmt;
+            fmt = offset ? s_rx.seen_fmt : fmt_from(c->ctype, url, buf, k);
+            if (!offset && fmt == F_FLAC) {                      /* keep STREAMINFO: length, and seeking later */
+                s_rx.flac_ok = false;
+                if (k >= 42 && !memcmp(buf, "fLaC", 4) && (buf[4] & 0x7F) == 0) {
+                    const uint8_t *si = buf + 8;
+                    memcpy(s_rx.flac_hdr, buf, 42); s_rx.flac_hdr[4] |= 0x80;      /* the only metadata block */
+                    uint32_t minbs = si[0] << 8 | si[1], maxbs = si[2] << 8 | si[3];
+                    s_rx.flac_rate = (uint32_t)si[10] << 12 | si[11] << 4 | si[12] >> 4;
+                    s_rx.flac_samples = (uint64_t)(si[13] & 15) << 32 | (uint32_t)si[14] << 24 | si[15] << 16 | si[16] << 8 | si[17];
+                    s_rx.flac_bs = minbs == maxbs ? minbs : 0;
+                    s_rx.flac_ok = s_rx.flac_rate > 0;
+                    if (s_rx.flac_ok && s_rx.flac_samples) { s_rx.found_queued = s_rx.queued; s_rx.found_dur_ms = (uint32_t)(s_rx.flac_samples * 1000 / s_rx.flac_rate); }
+                }
+            } else if (!offset && fmt == F_WAV) {                /* keep the header up to the samples */
+                s_rx.wav_hdr_n = 0;
+                if (k >= 12 && !memcmp(buf, "RIFF", 4) && !memcmp(buf + 8, "WAVE", 4)) {
+                    for (size_t i = 12; i + 8 <= (size_t)k; ) {
+                        uint32_t len = buf[i + 4] | buf[i + 5] << 8 | buf[i + 6] << 16 | (uint32_t)buf[i + 7] << 24;
+                        if (!memcmp(buf + i, "fmt ", 4) && i + 24 <= (size_t)k) {
+                            s_rx.wav_rate = buf[i + 12] | buf[i + 13] << 8 | buf[i + 14] << 16 | (uint32_t)buf[i + 15] << 24;
+                            s_rx.wav_fb = buf[i + 20] | buf[i + 21] << 8;
+                        }
+                        if (!memcmp(buf + i, "data", 4)) {
+                            if (i + 8 <= sizeof(s_rx.wav_hdr)) { memcpy(s_rx.wav_hdr, buf, i + 8); s_rx.wav_hdr_n = i + 8; s_rx.wav_data_off = i + 8; }
+                            break;
+                        }
+                        i += 8 + len + (len & 1);
+                    }
+                    if (s_rx.wav_hdr_n && s_rx.wav_fb && s_rx.wav_rate && total > 0) {
+                        s_rx.found_queued = s_rx.queued;
+                        s_rx.found_dur_ms = (uint32_t)((uint64_t)(total - s_rx.wav_data_off) / s_rx.wav_fb * 1000 / s_rx.wav_rate);
+                    }
+                }
+            }
             ESP_LOGI(TAG, "song: %s, %s, %lld bytes%s", fmt_name(fmt), c->ctype, (long long)total, offset ? " (from the middle)" : "");
             if (fmt == F_NONE) { ESP_LOGW(TAG, "unknown song format: %s", c->ctype); hc_close(c); s_rx.fd = -1; break; }
             if (fmt == F_L16) {
@@ -845,17 +916,35 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
                 if (esp_audio_simple_dec_open(&cfg, &s_dec) != ESP_AUDIO_ERR_OK) { ESP_LOGE(TAG, "no %s decoder", fmt_name(fmt)); s_dec = NULL; hc_close(c); s_rx.fd = -1; break; }
                 if (offset) s_pcm.skip = 0;
             }
-            /* the peeked bytes */
             got += k;
-            if (fmt == F_L16) peek_carry = k;
+            if (mid == MID_FLAC) {                               /* find a frame, then decode from it behind STREAMINFO */
+                size_t n = k, at = 0; uint64_t num = 0; bool var = false, found = false;
+                while (!found && s_rx.gen == gen) {
+                    for (at = 0; at + 16 <= n; at++) if (flac_frame_at(buf + at, n - at, &num, &var)) { found = true; break; }
+                    if (found || n >= sizeof(buf) - 64) break;
+                    int m = hc_read(c, buf + n, sizeof(buf) - n);
+                    if (m <= 0) break;
+                    n += m; got += m;
+                }
+                if (!found) { ESP_LOGW(TAG, "no FLAC frame where the seek landed"); hc_close(c); s_rx.fd = -1; break; }
+                uint64_t sample = var ? num : num * (s_rx.flac_bs ? s_rx.flac_bs : 4096);
+                s_o.base_ms = (uint32_t)(sample * 1000 / s_rx.flac_rate);
+                uint8_t hdr[42]; memcpy(hdr, s_rx.flac_hdr, 42);
+                if (!dec_feed(hdr, 42, false, gen, &first, 0) || !dec_feed(buf + at, n - at, false, gen, &first, 0)) { hc_close(c); s_rx.fd = -1; break; }
+            } else if (mid == MID_WAV) {
+                uint8_t *h = ps_malloc(s_rx.wav_hdr_n);
+                if (h) { memcpy(h, s_rx.wav_hdr, s_rx.wav_hdr_n); dec_feed(h, s_rx.wav_hdr_n, false, gen, &first, 0); free(h); }
+                s_o.base_ms = start_ms;
+                if (!dec_feed(buf, k, false, gen, &first, 0)) { hc_close(c); s_rx.fd = -1; break; }
+            } else if (fmt == F_L16) peek_carry = k;
             else if (!dec_feed(buf, k, false, gen, &first, offset ? 0 : start_ms)) { hc_close(c); s_rx.fd = -1; break; }
         }
         size_t carry = peek_carry; peek_carry = 0;
         int64_t busy_since = esp_timer_get_time();
         for (;;) {
             if (s_rx.gen != gen) break;
-            if (esp_timer_get_time() - busy_since > 30000) {     /* decoding fast (a seek, or catching up): let other tasks run */
-                vTaskDelay(1);
+            if (esp_timer_get_time() - busy_since > 20000) {     /* decoding fast (a seek, or catching up): let other tasks run */
+                vTaskDelay(2);
                 busy_since = esp_timer_get_time();
             }
             int k = hc_read(c, buf + carry, sizeof(buf) - carry);
@@ -1148,6 +1237,13 @@ static void ctl_task(void *arg)
             }
         }
         if (s_o.ev_started) { s_o.ev_started = false; s_avt_seq++; zc_notify(); }
+        if (s_rx.found_dur_ms) {                                 /* the file told its length (FLAC, WAV) */
+            uint32_t d = s_rx.found_dur_ms; s_rx.found_dur_ms = 0;
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            track_t *t = s_rx.found_queued ? (track_t *)upcoming() : &s_cur;
+            if (t && !t->dur_ms) { t->dur_ms = d; s_avt_seq++; }
+            xSemaphoreGive(s_lock);
+        }
         if (s_o.ev_boundary) { s_o.ev_boundary = false; advance(); }
         if (s_o.ev_end) {
             s_o.ev_end = false;
@@ -2215,7 +2311,7 @@ esp_err_t dlna_init(uint32_t out_rate)
     s_cmdq = xQueueCreate(8, sizeof(cmd_t));
     audio_add_source(render);
     const uint32_t ps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-    xTaskCreatePinnedToCoreWithCaps(rx_task, "dlna_rx", 16384, NULL, 8, &s_rx_task, 0, ps);
+    xTaskCreatePinnedToCoreWithCaps(rx_task, "dlna_rx", 16384, NULL, 5, &s_rx_task, 0, ps);
     xTaskCreatePinnedToCoreWithCaps(ctl_task, "dlna", 6144, NULL, 6, &s_ctl_task, 0, ps);
     xTaskCreatePinnedToCoreWithCaps(evt_task, "dlna_evt", 6144, NULL, 3, &s_evt_task, 0, ps);
     xTaskCreatePinnedToCoreWithCaps(start_task, "dlna_start", 3072, NULL, 3, NULL, 0, ps);
