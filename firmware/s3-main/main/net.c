@@ -251,7 +251,7 @@ static esp_err_t h_spotify(httpd_req_t *r)
 
 void net_airplay_start(void)
 {
-    xTaskCreate(ap_start_task, "ap_start", 6144, NULL, 3, NULL);   /* internal stack: it saves keys to flash */
+    xTaskCreate(ap_start_task, "ap_start", 10240, NULL, 3, NULL);   /* internal stack: it saves keys to flash */
 }
 static volatile src_t s_last_src = SRC_NONE;
 

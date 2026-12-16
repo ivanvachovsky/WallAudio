@@ -82,6 +82,25 @@ static uint32_t remaining_ms(void) { int32_t f = rs_fillf(&s_ring); return f > 0
 static bool track_started(void) { return s_mark_pending && (int32_t)(s_ring.base - s_mark.load()) >= 0; }
 
 /* ---------------- the player ---------------- */
+namespace {
+/* cspot's messages into the box log (bell's own logger prints to the serial port only) */
+class ZLogger : public bell::AbstractLogger {
+    static void out(esp_log_level_t lv, const std::string &file, int line, const char *fmt, va_list ap)
+    {
+        char b[200];
+        vsnprintf(b, sizeof(b), fmt, ap);
+        size_t n = strlen(b);
+        while (n && (b[n - 1] == '\n' || b[n - 1] == '\r')) b[--n] = 0;
+        const char *f = strrchr(file.c_str(), '/');
+        ESP_LOG_LEVEL(lv, "cspot", "%s:%d %s", f ? f + 1 : file.c_str(), line, b);
+    }
+public:
+    void debug(std::string, int, std::string, const char *, ...) override {}
+    void error(std::string f, int l, std::string, const char *fmt, ...) override { va_list ap; va_start(ap, fmt); out(ESP_LOG_ERROR, f, l, fmt, ap); va_end(ap); }
+    void info(std::string f, int l, std::string, const char *fmt, ...) override { va_list ap; va_start(ap, fmt); out(ESP_LOG_INFO, f, l, fmt, ap); va_end(ap); }
+};
+}
+
 namespace {   /* file-private: "Player" also exists in the Sendspin glue */
 class SpotPlayer : public bell::Task {
 public:
@@ -328,7 +347,7 @@ extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const ch
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(deviceId, sizeof(deviceId), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     ESP_LOGI(TAG, "starting (step: logger)");
-    bell::setDefaultLogger();
+    bell::bellGlobalLogger = new ZLogger();
     std::set_terminate([] {
         try { if (auto e = std::current_exception()) std::rethrow_exception(e); }
         catch (const std::exception &e) { ESP_LOGE(TAG, "unhandled error: %s", e.what()); }

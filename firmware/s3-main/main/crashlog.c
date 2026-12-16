@@ -10,6 +10,8 @@
 #include "freertos/xtensa_context.h"
 #include "zcore.h"
 #include "esp32s3/rom/cache.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 void __real_esp_panic_handler(panic_info_t *info);
 
@@ -27,7 +29,10 @@ void __wrap_esp_panic_handler(panic_info_t *info)
     zc_log_raw("\n*** CRASH: ");
     Cache_WriteBack_All();
     if (info && info->reason) zc_log_raw(info->reason);
-    zc_log_raw("\n");
+    zc_log_raw(" (task ");
+    const char *tn = pcTaskGetName(NULL);
+    zc_log_raw(tn ? tn : "?");
+    zc_log_raw(")\n");
     const XtExcFrame *f = info ? (const XtExcFrame *)info->frame : NULL;
     if (f) {
         zc_log_raw("PC "); hex(h, f->pc); zc_log_raw(h);
