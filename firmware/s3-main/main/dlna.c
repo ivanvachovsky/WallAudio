@@ -330,7 +330,7 @@ static int connect_to(const char *host, uint16_t port, int timeout_ms)
 {
     struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res = NULL;
     char ps[8]; snprintf(ps, sizeof(ps), "%u", port);
-    if (getaddrinfo(host, ps, &hints, &res) || !res) return -1;
+    if (getaddrinfo(host, ps, &hints, &res) || !res) { ESP_LOGW(TAG, "%s: name not found", host); return -1; }
     int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (fd < 0) { freeaddrinfo(res); return -1; }
     int fl = fcntl(fd, F_GETFL, 0);
@@ -366,9 +366,9 @@ static bool hc_open(hc_t *c, const char *method, const char *url, const char *ex
     memset(c, 0, sizeof(*c));
     c->fd = -1; c->length = -1; c->total = -1;
     char host[96]; uint16_t port; const char *path;
-    if (!parse_url(url, host, sizeof(host), &port, &path)) return false;
+    if (!parse_url(url, host, sizeof(host), &port, &path)) { ESP_LOGW(TAG, "not an http:// address"); return false; }
     c->fd = connect_to(host, port, timeout_ms);
-    if (c->fd < 0) return false;
+    if (c->fd < 0) { ESP_LOGW(TAG, "%s:%u: no connection", host, port); return false; }
     sb_t q;
     if (!sb_init(&q, 512)) { close(c->fd); c->fd = -1; return false; }
     sb_fmt(&q, "%s ", method); sb_str(&q, path);
@@ -391,7 +391,7 @@ static bool hc_open(hc_t *c, const char *method, const char *url, const char *ex
         hn += k; h[hn] = 0;
         if ((eoh = strstr(h, "\r\n\r\n"))) break;
     }
-    if (!eoh) { free(h); close(c->fd); c->fd = -1; return false; }
+    if (!eoh) { ESP_LOGW(TAG, "%s:%u: no reply (%u bytes)", host, port, (unsigned)hn); free(h); close(c->fd); c->fd = -1; return false; }
     size_t body_at = eoh + 4 - h;
     c->pre_n = hn - body_at < sizeof(c->pre) ? hn - body_at : sizeof(c->pre);
     memcpy(c->pre, h + body_at, c->pre_n);
