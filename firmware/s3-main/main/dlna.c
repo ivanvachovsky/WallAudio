@@ -322,7 +322,7 @@ typedef struct {
     size_t chunk_left;
     char ctype[96];
     char location[600];
-    uint8_t pre[1024]; size_t pre_n, pre_off;
+    uint8_t pre[4096]; size_t pre_n, pre_off;      /* body bytes that came with the headers */
 } hc_t;
 
 static bool send_all(int fd, const void *d, size_t n);
