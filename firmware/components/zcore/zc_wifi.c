@@ -14,6 +14,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "mdns.h"
 #include "lwip/sockets.h"
@@ -35,6 +36,20 @@ static EventGroupHandle_t s_ev;
 static esp_timer_handle_t s_retry_timer, s_apoff_timer;
 
 static void retry_now(void *arg) { esp_wifi_connect(); }
+
+/* was on the network, then off it for 5 minutes: start over (a stuck radio or driver, seen on the bench).
+   A box that never got on since start-up keeps the set-up hotspot path instead. */
+static int64_t s_offline_since;
+static void net_watch(void *arg)
+{
+    int64_t now = esp_timer_get_time();
+    if (!s_have_creds || !s_ever_connected || s_ap_on || s_state == ZC_WIFI_CONNECTED) { s_offline_since = 0; return; }
+    if (!s_offline_since) { s_offline_since = now; return; }
+    if (now - s_offline_since > 300LL * 1000000) {
+        ESP_LOGE(TAG, "off the network for 5 minutes: restarting");
+        esp_restart();
+    }
+}
 
 /* ---------- roaming: move to a clearly stronger access point of the same network ---------- */
 #define ROAM_RSSI   (-70)        /* start looking below this */
@@ -276,6 +291,9 @@ void zc_wifi_start(void)
     esp_timer_create(&rt, &s_retry_timer);
     esp_timer_create_args_t at = { .callback = (esp_timer_cb_t)ap_off, .name = "wifi_apoff" };
     esp_timer_create(&at, &s_apoff_timer);
+    esp_timer_handle_t wt;
+    esp_timer_create_args_t wa = { .callback = net_watch, .name = "wifi_watch" };
+    if (esp_timer_create(&wa, &wt) == ESP_OK) esp_timer_start_periodic(wt, 30LL * 1000000);
     esp_netif_init();
     esp_err_t e = esp_event_loop_create_default();
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(e);

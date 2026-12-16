@@ -163,6 +163,12 @@ static esp_err_t h_state(httpd_req_t *r)
     cJSON_AddStringToObject(j, "product", zc_product());
     cJSON_AddStringToObject(j, "firmware", esp_app_get_description()->version);
     cJSON_AddNumberToObject(j, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    cJSON *mem = cJSON_AddObjectToObject(j, "mem");                 /* free memory, kB: internal RAM and PSRAM */
+    cJSON_AddNumberToObject(mem, "int_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    cJSON_AddNumberToObject(mem, "int_largest", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+    cJSON_AddNumberToObject(mem, "int_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    cJSON_AddNumberToObject(mem, "ps_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+    cJSON_AddNumberToObject(mem, "ps_largest", heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
     cJSON_AddNumberToObject(j, "heap_free", esp_get_free_heap_size());
     cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
