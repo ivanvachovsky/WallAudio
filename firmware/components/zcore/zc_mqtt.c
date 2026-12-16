@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
+#include "esp_mac.h"
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -44,6 +45,15 @@ static cJSON *device_block(void)
     cJSON *d = cJSON_CreateObject();
     cJSON *ids = cJSON_AddArrayToObject(d, "identifiers");
     cJSON_AddItemToArray(ids, cJSON_CreateString(s_id));
+    uint8_t m[6];                                    /* the Wi-Fi MAC: lets a hub tie this device to its other protocols */
+    if (esp_read_mac(m, ESP_MAC_WIFI_STA) == ESP_OK) {
+        char mac[18];
+        snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+        cJSON *conns = cJSON_AddArrayToObject(d, "connections"), *c = cJSON_CreateArray();
+        cJSON_AddItemToArray(c, cJSON_CreateString("mac"));
+        cJSON_AddItemToArray(c, cJSON_CreateString(mac));
+        cJSON_AddItemToArray(conns, c);
+    }
     cJSON_AddStringToObject(d, "name", name);
     cJSON_AddStringToObject(d, "manufacturer", "Zumungo");
     cJSON_AddStringToObject(d, "model", zc_product());
