@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "zamp.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/timers.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "ap_zamp.h"
 #include "cJSON.h"
@@ -54,10 +57,28 @@ static size_t get_cover(uint8_t *out, size_t cap, char *ctype, size_t ctn) { ret
 
 /* AirPlay starts last, once the box is on the network: whatever happens in it, the box stays
    reachable and its log can be read. */
+/* Safe mode: if the box crashed 3 times in a row, the network sources (AirPlay, Spotify) are not
+   started, so the box stays reachable and can be updated. The count survives restarts in PSRAM. */
+typedef struct { uint32_t magic, crashes; } boot_guard_t;
+static EXT_RAM_NOINIT_ATTR boot_guard_t s_guard;
+#define GUARD_MAGIC 0x5A475244
+
+static void guard_clear(TimerHandle_t t) { s_guard.crashes = 0; ESP_LOGI(TAG, "ran 3 minutes without a crash"); }
+
 static void ap_start_task(void *arg)
 {
+    esp_reset_reason_t rr = esp_reset_reason();
+    if (s_guard.magic != GUARD_MAGIC || rr == ESP_RST_POWERON) { s_guard.magic = GUARD_MAGIC; s_guard.crashes = 0; }
+    if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) s_guard.crashes++;
+    else if (rr != ESP_RST_POWERON) s_guard.crashes = 0;
+    xTimerStart(xTimerCreate("guard", pdMS_TO_TICKS(180000), pdFALSE, NULL, guard_clear), 0);
+    if (s_guard.crashes >= 3) {
+        ESP_LOGE(TAG, "safe mode: %lu crashes in a row, AirPlay and Spotify are not started", (unsigned long)s_guard.crashes);
+        vTaskDelete(NULL);
+        return;
+    }
     while (zc_wifi_state() != ZC_WIFI_CONNECTED) vTaskDelay(pdMS_TO_TICKS(1000));
-    vTaskDelay(pdMS_TO_TICKS(5000));
+    vTaskDelay(pdMS_TO_TICKS(60000));                 /* leaves time for an update right after a restart */
     size_t in0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     ESP_LOGI(TAG, "starting AirPlay (%u bytes of internal memory free)", (unsigned)in0);
     esp_err_t e = ap_start(&s_ap_host, net_audio_rate());
