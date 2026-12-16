@@ -403,7 +403,10 @@ static bool hc_open(hc_t *c, const char *method, const char *url, const char *ex
         esp_tls_cfg_t tc = { .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = timeout_ms };
         c->tls = esp_tls_init();
         if (!c->tls || esp_tls_conn_new_sync(host, strlen(host), port, &tc, c->tls) != 1) {
-            ESP_LOGW(TAG, "%s:%u: no secure connection", host, port);
+            int me = 0, fl = 0; esp_tls_error_handle_t eh = NULL;
+            esp_err_t te = c->tls && esp_tls_get_error_handle(c->tls, &eh) == ESP_OK ? esp_tls_get_and_clear_last_error(eh, &me, &fl) : ESP_FAIL;
+            ESP_LOGW(TAG, "%s:%u: no secure connection (%s, tls -0x%x, cert 0x%x, internal free %u)", host, port, esp_err_to_name(te), -me, fl,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             if (c->tls) esp_tls_conn_destroy(c->tls);
             c->tls = NULL;
             return false;
