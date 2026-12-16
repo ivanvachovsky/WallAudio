@@ -867,6 +867,10 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
             int k = hc_read(c, buf, 512);                        /* peek at the first bytes */
             if (k <= 0) { hc_close(c); s_rx.fd = -1; continue; }
             fmt = offset ? s_rx.seen_fmt : fmt_from(c->ctype, url, buf, k);
+            if (!offset) {                                       /* remembered now: a seek can come before the song ends */
+                strlcpy(s_rx.seen_url, url0, sizeof(s_rx.seen_url));
+                s_rx.seen_fmt = fmt; s_rx.seen_total = total;
+            }
             if (!offset && fmt == F_FLAC) {                      /* keep STREAMINFO: length, and seeking later */
                 s_rx.flac_ok = false;
                 if (k >= 42 && !memcmp(buf, "fLaC", 4) && (buf[4] & 0x7F) == 0) {
@@ -970,10 +974,6 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
     if (s_dec) {
         if (ok && s_rx.gen == gen) dec_feed(buf, 0, true, gen, &first, 0);   /* the last frame */
         esp_audio_simple_dec_close(s_dec); s_dec = NULL;
-    }
-    if (s_rx.gen == gen && !first) {
-        strlcpy(s_rx.seen_url, url0, sizeof(s_rx.seen_url));
-        s_rx.seen_fmt = fmt; s_rx.seen_total = total;
     }
     free(c); free(url);
     return !first || played_any;
