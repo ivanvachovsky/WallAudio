@@ -1918,7 +1918,8 @@ static void ssdp_task(void *arg)
             strlcpy(ip, now_ip, sizeof(ip));
             fd = ssdp_socket(ip);
             if (fd < 0) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
-            ESP_LOGI(TAG, "network speaker (UPnP/DLNA) on http://%s/upnp/desc.xml", ip);
+            ESP_LOGI(TAG, "network speaker (UPnP/DLNA) on http://%s/upnp/desc.xml (PSRAM free %u, largest %u)", ip,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
             ssdp_announce(fd, ip, "ssdp:byebye");
             next_alive = 0;
         }
@@ -2241,10 +2242,14 @@ static esp_err_t h_api_post(httpd_req_t *r)
     const char *q = strstr(body, "\"queue\"");
     const char *arr = q ? strchr(q, '[') : NULL;
     if (!arr) { free(body); return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "queue needed"); }
-    track_t *list = ps_calloc(MAX_QUEUE, sizeof(track_t));
+    int cap = 0;
+    for (const char *x = arr; *x && cap < MAX_QUEUE; x++) if (*x == '{') cap++;
+    track_t *list = cap ? ps_calloc(cap, sizeof(track_t)) : NULL;
+    if (cap && !list) ESP_LOGE(TAG, "no memory for a %d-song queue (PSRAM free %u, largest %u)", cap,
+                               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     int n = 0;
     const char *p = arr + 1;
-    while (list && n < MAX_QUEUE) {                                 /* objects hold no nested braces */
+    while (list && n < cap) {                                       /* objects hold no nested braces */
         const char *ob = strchr(p, '{');
         if (!ob) break;
         const char *cb = ob + 1;
@@ -2253,7 +2258,7 @@ static esp_err_t h_api_post(httpd_req_t *r)
         if (!*cb) break;
         track_t *t = &list[n];
         t->url = json_str(ob, cb, "url");
-        if (t->url && !strncasecmp(t->url, "http://", 7)) {
+        if (t->url && (!strncasecmp(t->url, "http://", 7) || !strncasecmp(t->url, "https://", 8))) {
             char *s;
             if ((s = json_str(ob, cb, "title"))) { strlcpy(t->title, s, sizeof(t->title)); free(s); }
             if ((s = json_str(ob, cb, "artist"))) { strlcpy(t->artist, s, sizeof(t->artist)); free(s); }
