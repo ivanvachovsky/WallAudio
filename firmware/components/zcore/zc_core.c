@@ -67,6 +67,13 @@ static int log_hook(const char *fmt, va_list ap)
     return s_prev_vprintf ? s_prev_vprintf(fmt, ap) : vprintf(fmt, ap);
 }
 
+/* for the crash handler: no locks, no formatting */
+void zc_log_raw(const char *s)
+{
+    if (!s_log || !s) return;
+    for (; *s; s++) { s_log[s_log_head % LOG_RING] = *s; s_log_head++; }
+}
+
 size_t zc_log_prev_copy(char *out, size_t cap)
 {
     size_t n = s_prev_len < cap ? s_prev_len : cap;

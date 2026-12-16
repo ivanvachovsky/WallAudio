@@ -5,6 +5,7 @@
  * Credentials come only from the Spotify app's local handshake each time (nothing written to flash).
  */
 #include <string>
+#include <exception>
 #include <map>
 #include <atomic>
 #include <mutex>
@@ -163,12 +164,30 @@ public:
         changed();
     }
 
+    /* an error inside cspot (it reports them as C++ exceptions) must never take the box down:
+       log it, wait, start over */
     void runTask() override
     {
-        blob = std::make_shared<cspot::LoginBlob>(name);
-        ESP_LOGI(TAG, "Spotify Connect as \"%s\"", name.c_str());
-        bell::MDNSService::registerService(blob->getDeviceName(), "_spotify-connect", "_tcp", "", 80,
-                                           { {"VERSION", "1.0"}, {"CPath", "/spotify_info"}, {"Stack", "SP"} });
+        for (;;) {
+            try { run(); }
+            catch (const std::exception &e) { ESP_LOGE(TAG, "Spotify stopped on an error: %s", e.what()); }
+            catch (...) { ESP_LOGE(TAG, "Spotify stopped on an unknown error"); }
+            linked = false; s_active = false;
+            { std::lock_guard g(s_st_lock); s_st = zs_status_t{}; }
+            if (s_host && s_host->playing) s_host->playing(false);
+            BELL_SLEEP_MS(5000);
+        }
+    }
+
+    bool registered = false;
+    void run()
+    {
+        ESP_LOGI(TAG, "starting (step: login data)");
+        if (!blob) blob = std::make_shared<cspot::LoginBlob>(name);
+        ESP_LOGI(TAG, "Spotify Connect as \"%s\" (step: announce)", name.c_str());
+        if (!registered) { registered = true; bell::MDNSService::registerService(blob->getDeviceName(), "_spotify-connect", "_tcp", "", 80,
+                                           { {"VERSION", "1.0"}, {"CPath", "/spotify_info"}, {"Stack", "SP"} }); }
+        ESP_LOGI(TAG, "ready: waiting for the Spotify app");
         for (;;) {
             clientConnected.wait();                           /* the Spotify app chose this speaker */
             auto ctx = cspot::Context::createFromBlob(blob);
@@ -296,9 +315,17 @@ extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const ch
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(deviceId, sizeof(deviceId), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    ESP_LOGI(TAG, "starting (step: logger)");
     bell::setDefaultLogger();
+    std::set_terminate([] {
+        try { if (auto e = std::current_exception()) std::rethrow_exception(e); }
+        catch (const std::exception &e) { ESP_LOGE(TAG, "unhandled error: %s", e.what()); }
+        catch (...) { ESP_LOGE(TAG, "unhandled error"); }
+        abort();
+    });
     char name[64] = "Zumungo";
     if (host && host->name) host->name(name, sizeof(name));
+    ESP_LOGI(TAG, "starting (step: player task)");
     s_player = new Player(name);
     zc_web_add("/spotify_info", HTTP_GET, h_info);
     zc_web_add("/spotify_info", HTTP_POST, h_add_user);

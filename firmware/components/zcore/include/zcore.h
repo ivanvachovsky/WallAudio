@@ -161,6 +161,7 @@ size_t    zc_recent_get(zc_recent_t *out, size_t max);    /* newest first */
 /* internal (between zcore files) */
 void zc_wifi_start(void);
 void zc_web_start(void);
+void zc_log_raw(const char *s);                 /* crash handler only */
 #include "esp_http_server.h"
 esp_err_t zc_web_add(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *r));
 void zc_mqtt_start(void);
