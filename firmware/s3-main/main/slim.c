@@ -693,6 +693,7 @@ static void ctl_task(void *arg)
                 s_o.ev_track_started = false;
                 send_stat("STMs", 0);
                 zc_radio_stop();                              /* the most recently started source wins */
+                dlna_yield(true);
                 bt_status_t b; btlink_get(&b);
                 if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
                 zc_notify();

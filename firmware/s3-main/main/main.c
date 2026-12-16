@@ -278,6 +278,7 @@ void app_main(void)
     if (spin_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "Sendspin player not started");
     net_airplay_start();
     if (radioplay_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "radio player not started");
+    if (dlna_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "DLNA player not started");
     ESP_ERROR_CHECK(sensors_init());
     mic_power(false);                                /* no voice pipeline yet: mics off */
     ESP_ERROR_CHECK(keys_init(on_key));

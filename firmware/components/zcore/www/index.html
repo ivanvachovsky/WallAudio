@@ -184,6 +184,17 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   </details>
 </section>
 
+<section id="libsec">
+  <h2>Music library</h2>
+  <p class="sub" id="lib_state">Music on computers and NAS drives at home (DLNA / UPnP media servers).</p>
+  <div class="seg" id="lib_srv"></div>
+  <div class="row hide" id="lib_back"><button id="lib_backb">‹ Back</button><span class="grow sub" id="lib_title"></span><button id="lib_playall">▶ Play all</button></div>
+  <div class="list splist hide" id="lib_list"></div>
+  <div class="msg" id="lib_msg"></div>
+  <button id="lib_find">Look again</button>
+</section>
+
+
 
 <section>
   <h2>Sound</h2>
@@ -322,7 +333,7 @@ const sendVol=debounce(v=>api('/api/control',{volume:+v}).finally(()=>busy=0),12
 $('vol').oninput=e=>{busy=1;$('volv').textContent=e.target.value;sendVol(e.target.value)};
 $('mute').onclick=()=>api('/api/control',{mute:!S.muted}).then(loadState);
 $('room').onclick=()=>api('/api/control',{room_on:!S.room_on}).then(loadState);
-const SRCN={radio:'Radio','Music Assistant':'Music Assistant',bluetooth:'Bluetooth',AirPlay:'AirPlay',Spotify:'Spotify'};
+const SRCN={radio:'Radio','Music Assistant':'Music Assistant',bluetooth:'Bluetooth',AirPlay:'AirPlay',Spotify:'Spotify',DLNA:'Music library (DLNA)'};
 const fmtT=ms=>{const s=Math.max(0,Math.floor(ms/1000));return (s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s/60)%60).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')};
 let PB={},pbAt=0,seeking=false,lastSong=null;
 function drawPlayback(P){
@@ -437,6 +448,40 @@ async function spFind(){const q=$('sp_q').value.trim();if(!q)return;const L=$('s
     if(!L.childElementCount)L.innerHTML='<div>Nothing found</div>'}
   catch(e){L.innerHTML='';msg('sp_msg2',e.message,false)}}
 $('sp_find').onclick=spFind;$('sp_q').onkeydown=e=>{if(e.key==='Enter')spFind()};
+/* ---- Music library: media servers at home (DLNA / UPnP), browsed by the box ---- */
+let LIB={srv:null,stack:[],items:[]};
+async function libServers(refresh){$('lib_state').textContent='Looking for music libraries…';
+  try{const j=await api('/api/dlna'+(refresh?'?refresh=1':''));const b=$('lib_srv');b.innerHTML='';
+    if(!j.servers.length){$('lib_state').textContent='No music library found at home. A NAS, Plex, Jellyfin, or a computer sharing its music (Windows Media Player, foobar2000…) shows up here.';return}
+    $('lib_state').textContent=LIB.srv?'':'Pick a library:';
+    j.servers.forEach(s=>{const x=document.createElement('button');x.textContent=s.name;x.onclick=()=>{LIB.srv=s;LIB.stack=[{id:'0',title:s.name}];libOpen()};b.appendChild(x)})}
+  catch(e){$('lib_state').textContent=e.message}}
+function libRow(img,title,sub,onclick,folder){const d=document.createElement('div');
+  d.innerHTML=`<img src="${esc(img||'')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(title||'')}<br><small>${esc(sub||'')}</small></span>${folder?'<small>›</small>':''}`;
+  d.onclick=onclick;$('lib_list').appendChild(d);return d}
+const libTime=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+async function libOpen(more){const top=LIB.stack[LIB.stack.length-1],L=$('lib_list');
+  L.classList.remove('hide');$('lib_back').classList.remove('hide');$('lib_title').textContent=top.title;$('lib_state').textContent='';msg('lib_msg','');
+  document.querySelectorAll('#lib_srv button').forEach(b=>b.classList.toggle('on',b.textContent===LIB.srv.name));
+  if(!more){LIB.items=[];L.innerHTML='<div>Loading…</div>'}
+  try{const j=await api('/api/dlna?s='+encodeURIComponent(LIB.srv.id)+'&id='+encodeURIComponent(top.id)+'&start='+LIB.items.length);
+    if(!more)L.innerHTML='';else{const m=L.querySelector('.more');if(m)m.remove()}
+    j.items.forEach(it=>{LIB.items.push(it);
+      if(it.t==='c')libRow(it.art,it.title,it.n!=null?it.n+' items':'',()=>{LIB.stack.push({id:it.id,title:it.title});libOpen()},true);
+      else libRow(it.art,it.title,[it.artist,it.dur?libTime(it.dur):''].filter(Boolean).join(' · '),()=>libPlay(it))});
+    const seen=more?LIB.items.length:j.start+j.returned;
+    if(j.returned>0&&seen<j.total){const d=document.createElement('div');d.className='more';d.innerHTML='<span>Show more ('+(j.total-seen)+')</span>';d.onclick=()=>libOpen(true);L.appendChild(d)}
+    if(!L.childElementCount)L.innerHTML='<div>Nothing playable here</div>';
+    $('lib_playall').disabled=!LIB.items.some(i=>i.t==='i')}
+  catch(e){if(!more)L.innerHTML='';msg('lib_msg',e.message,false)}}
+async function libPlay(it){const tr=LIB.items.filter(i=>i.t==='i').slice(0,1000);if(!tr.length)return;
+  msg('lib_msg','Starting…');
+  try{await api('/api/dlna',{queue:tr.map(t=>({url:t.url,title:t.title||'',artist:t.artist||'',album:t.album||'',art:t.art||'',dur:t.dur||0})),start:it?Math.max(0,tr.indexOf(it)):0});
+    msg('lib_msg','');setTimeout(loadState,1500)}catch(e){msg('lib_msg',e.message,false)}}
+$('lib_playall').onclick=()=>libPlay(null);
+$('lib_backb').onclick=()=>{if(LIB.stack.length>1){LIB.stack.pop();libOpen()}else{LIB.srv=null;$('lib_list').classList.add('hide');$('lib_back').classList.add('hide');
+  document.querySelectorAll('#lib_srv button').forEach(b=>b.classList.remove('on'));$('lib_state').textContent='Pick a library:'}};
+$('lib_find').onclick=()=>libServers(true);
 const agoT=s=>s<0?'':s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago';
 async function loadRecent(){let L=[];try{L=await api('/api/recent')}catch(e){return}
   $('recentsec').classList.toggle('hide',!L.length);const box=$('recent');box.innerHTML='';
@@ -614,7 +659,7 @@ function drawMeter(t) {
 requestAnimationFrame(drawMeter);
 setInterval(pollLevel, 125);
 
-loadSettings().then(loadState).then(loadRecent).then(loadSpotify);
+loadSettings().then(loadState).then(loadRecent).then(loadSpotify).then(()=>libServers(false));
 setInterval(()=>{if(!document.hidden)loadState()},2000);
 setInterval(()=>{if(!document.hidden)loadRecent()},30000);
 </script>

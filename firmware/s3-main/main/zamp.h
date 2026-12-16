@@ -134,6 +134,7 @@ bool        spin_connected(void);
 #define SPIN_OWN_BT    1
 #define SPIN_OWN_AIRPLAY 2
 #define SPIN_OWN_SPOTIFY 3
+#define SPIN_OWN_DLNA 4
 void        spin_own_source(int which, bool on);  /* the box plays its own source: Sendspin steps aside */
 typedef struct {
     bool connected, group_playing, shuffle;
@@ -147,6 +148,20 @@ void        spin_get_ctl(spin_ctl_t *out);
 void        spin_now_playing(char *title, size_t tn, char *artist, size_t an, char *album, size_t aln, char *art, size_t artn);
 void        net_set_volume(int pct);    /* from the music server: like the keys, saved and reported */
 void        net_set_mute(bool mute);
+
+/* dlna.c — UPnP/DLNA: network speaker for apps, and the box page's music-library browser */
+typedef struct {
+    bool loaded, playing, has_next, has_prev;
+    uint32_t pos_ms, dur_ms;
+    char title[96], artist[64], album[64], art[200];
+} dlna_status_t;
+esp_err_t   dlna_init(uint32_t out_rate);
+bool        dlna_playing(void);
+bool        dlna_has_media(void);
+void        dlna_yield(bool y);                   /* another source took the speaker: pause */
+void        dlna_command(int zc_transport, int32_t arg);
+void        dlna_get(dlna_status_t *out);
+void        net_dlna_playing(bool on);            /* net.c: DLNA started (newest wins) or ended */
 
 esp_err_t   slim_init(uint32_t out_rate);
 bool        slim_playing(void);

@@ -29,7 +29,7 @@ static bool s_radio_on;
 static esp_timer_handle_t s_save_vol, s_restart;
 
 /* Which source the playback buttons act on: the one playing, else the one that played last. */
-typedef enum { SRC_NONE, SRC_RADIO, SRC_SPIN, SRC_BT, SRC_SLIM, SRC_AIRPLAY, SRC_SPOTIFY } src_t;
+typedef enum { SRC_NONE, SRC_RADIO, SRC_SPIN, SRC_BT, SRC_SLIM, SRC_AIRPLAY, SRC_SPOTIFY, SRC_DLNA } src_t;
 
 /* ---------------- AirPlay ---------------- */
 static volatile bool s_ap_playing;
@@ -44,6 +44,7 @@ static void ap_playing(bool on)
     if (on) {                                        /* the most recently started source wins */
         zc_radio_stop();
         zs_yield(true);
+        dlna_yield(true);
         slim_pause();
         bt_status_t b; btlink_get(&b);
         if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
@@ -105,6 +106,7 @@ static void sp_playing(bool on)
         zc_radio_stop();
         slim_pause();
         ap_yield(true);
+        dlna_yield(true);
         bt_status_t b; btlink_get(&b);
         if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
     }
@@ -260,6 +262,7 @@ static src_t active_src(const bt_status_t *b)
     if (s_radio_on) return SRC_RADIO;
     if (ap_sounding()) return SRC_AIRPLAY;
     if (sp_sounding()) return SRC_SPOTIFY;
+    if (dlna_playing()) return SRC_DLNA;
     if (spin_playing()) return SRC_SPIN;
     if (b->streaming) return SRC_BT;
     if (slim_playing()) return SRC_SLIM;
@@ -279,6 +282,7 @@ static src_t ctl_src(const bt_status_t *b, bool *playing)
     if (l == SRC_SLIM) l = SRC_NONE;                   /* the fallback player cannot be resumed from here */
     if (l == SRC_AIRPLAY) { ap_status_t a; ap_get(&a); if (!a.connected) l = SRC_NONE; }
     if (l == SRC_SPOTIFY) { zs_status_t z; zs_get(&z); if (!z.connected) l = SRC_NONE; }
+    if (l == SRC_DLNA && !dlna_has_media()) l = SRC_NONE;
     return l;
 }
 
@@ -288,7 +292,7 @@ static void fill_playback(zc_state_t *s, const bt_status_t *b)
     src_t c = ctl_src(b, &playing);
     s->playing = playing;
     s->ctl_source = c == SRC_RADIO ? "radio" : (c == SRC_SPIN || c == SRC_SLIM) ? "Music Assistant" : c == SRC_BT ? "bluetooth" :
-                    c == SRC_AIRPLAY ? "AirPlay" : c == SRC_SPOTIFY ? "Spotify" : "";
+                    c == SRC_AIRPLAY ? "AirPlay" : c == SRC_SPOTIFY ? "Spotify" : c == SRC_DLNA ? "DLNA" : "";
     const uint16_t pp = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PLAY) | ZC_CAP(ZC_TR_PAUSE);
     switch (c) {
     case SRC_RADIO: {
@@ -338,6 +342,16 @@ static void fill_playback(zc_state_t *s, const bt_status_t *b)
         if (!s->title[0]) {
             strlcpy(s->title, z.title, sizeof(s->title)); strlcpy(s->artist, z.artist, sizeof(s->artist));
             strlcpy(s->album, z.album, sizeof(s->album)); strlcpy(s->art, z.art, sizeof(s->art));
+        }
+        break;
+    }
+    case SRC_DLNA: {
+        dlna_status_t d; dlna_get(&d);
+        s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_PREV) | (d.has_next ? ZC_CAP(ZC_TR_NEXT) : 0) | (d.dur_ms ? ZC_CAP(ZC_TR_SEEK) : 0);
+        s->dur_ms = d.dur_ms; s->pos_ms = d.pos_ms; s->seek_max_ms = d.dur_ms;
+        if (!s->title[0]) {
+            strlcpy(s->title, d.title, sizeof(s->title)); strlcpy(s->artist, d.artist, sizeof(s->artist));
+            strlcpy(s->album, d.album, sizeof(s->album)); strlcpy(s->art, d.art, sizeof(s->art));
         }
         break;
     }
@@ -393,6 +407,9 @@ static void transport(zc_transport_t cmd, int32_t arg)
         else if (cmd == ZC_TR_NEXT) zs_command(3);
         else if (cmd == ZC_TR_PREV) zs_command(4);
         break;
+    case SRC_DLNA:
+        dlna_command(cmd, arg);
+        break;
     case SRC_AIRPLAY:
         if (cmd == ZC_TR_PLAY) ap_command(1);
         else if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) ap_command(2);
@@ -413,7 +430,7 @@ static void get_state(zc_state_t *s)
     s->muted = audio_get_mute();
     s->room_on = amp_state() != AMP_OFF;
     bool spin = !s_radio_on && spin_playing();
-    s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : sp_sounding() ? "Spotify" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
+    s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : sp_sounding() ? "Spotify" : dlna_playing() ? "DLNA" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
     if (spin) spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
     else if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
     s->has_power = true;
@@ -465,6 +482,21 @@ void net_set_volume(int pct)
     net_volume_changed();
 }
 void net_set_mute(bool m) { set_mute(m); }
+
+/* DLNA: an app or the box page started a song (the most recently started source wins), or it ended */
+void net_dlna_playing(bool on)
+{
+    spin_own_source(SPIN_OWN_DLNA, on);
+    if (on) {
+        zc_radio_stop();
+        slim_pause();
+        ap_yield(true);
+        zs_yield(true);
+        bt_status_t b; btlink_get(&b);
+        if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
+    }
+    zc_notify();
+}
 static void set_room_on(bool on)
 {
     s_room_on = on;
@@ -496,7 +528,7 @@ static void radio_start(zc_codec_t codec, uint32_t kbps)
     s_radio_on = true;
     slim_pause();                                      /* the most recently started source wins */
     spin_own_source(SPIN_OWN_RADIO, true);
-    ap_yield(true); zs_yield(true);
+    ap_yield(true); zs_yield(true); dlna_yield(true);
     bt_status_t b; btlink_get(&b);
     if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
     radioplay_start(codec);
