@@ -93,6 +93,7 @@ static size_t render(float *lr, size_t frames)
 }
 
 /* ---------------- library threads ---------------- */
+namespace {   /* file-private: the class names here (Player...) also exist in other libraries */
 struct Player : PlayerRoleListener {
     size_t on_audio_write(uint8_t *data, size_t length, uint32_t timeout_ms) override
     {
@@ -223,6 +224,7 @@ struct Events : SendspinClientListener {
     void on_request_high_performance() override {}
     void on_release_high_performance() override {}
 };
+}  // namespace (these names must not clash with other files: see zspot.cpp)
 
 static Player s_player_l;
 static Meta s_meta_l;

@@ -82,9 +82,10 @@ static uint32_t remaining_ms(void) { int32_t f = rs_fillf(&s_ring); return f > 0
 static bool track_started(void) { return s_mark_pending && (int32_t)(s_ring.base - s_mark.load()) >= 0; }
 
 /* ---------------- the player ---------------- */
-class Player : public bell::Task {
+namespace {   /* file-private: "Player" also exists in the Sendspin glue */
+class SpotPlayer : public bell::Task {
 public:
-    Player(const std::string &name) : bell::Task("spotify", 32 * 1024, 0, 0), name(name) {}
+    SpotPlayer(const std::string &name) : bell::Task("spotify", 32 * 1024, 0, 0), name(name) {}
     std::shared_ptr<cspot::LoginBlob> blob;
     std::unique_ptr<cspot::SpircHandler> spirc;
     bell::WrappedSemaphore clientConnected;
@@ -248,8 +249,9 @@ public:
         }
     }
 };
+}  // namespace
 
-static Player *s_player;
+static SpotPlayer *s_player;
 
 /* ---------------- Spotify's local login handshake, on the box's web server ---------------- */
 static esp_err_t h_info(httpd_req_t *r)
@@ -326,7 +328,7 @@ extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const ch
     char name[64] = "Zumungo";
     if (host && host->name) host->name(name, sizeof(name));
     ESP_LOGI(TAG, "starting (step: player task)");
-    s_player = new Player(name);
+    s_player = new SpotPlayer(name);
     zc_web_add("/spotify_info", HTTP_GET, h_info);
     zc_web_add("/spotify_info", HTTP_POST, h_add_user);
     return s_player->startTask() ? ESP_OK : ESP_FAIL;
