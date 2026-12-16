@@ -566,11 +566,21 @@ static esp_err_t h_level(httpd_req_t *r)
 
 static esp_err_t h_reboot(httpd_req_t *r) { send_ok(r); restart_soon(); return ESP_OK; }
 
+static httpd_handle_t s_srv;
+
+/* lets a source add its own pages (Spotify's login handshake) to the box's web server on port 80 */
+esp_err_t zc_web_add(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *r))
+{
+    if (!s_srv) return ESP_ERR_INVALID_STATE;
+    httpd_uri_t u = { .uri = uri, .method = method, .handler = handler, .user_ctx = NULL };
+    return httpd_register_uri_handler(s_srv, &u);
+}
+
 void zc_web_start(void)
 {
     httpd_handle_t srv = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 32;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 7;
@@ -595,5 +605,6 @@ void zc_web_start(void)
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);
+    s_srv = srv;
     ESP_LOGI(TAG, "settings page on port 80");
 }

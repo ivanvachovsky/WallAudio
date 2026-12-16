@@ -8,6 +8,9 @@
 #include "zamp.h"
 #include "esp_heap_caps.h"
 #include "ap_zamp.h"
+#include "cJSON.h"
+#include "nvs.h"
+#include "zspot.h"
 #include "zcore.h"
 #include "zlink.h"
 #include "esp_log.h"
@@ -23,10 +26,12 @@ static bool s_radio_on;
 static esp_timer_handle_t s_save_vol, s_restart;
 
 /* Which source the playback buttons act on: the one playing, else the one that played last. */
-typedef enum { SRC_NONE, SRC_RADIO, SRC_SPIN, SRC_BT, SRC_SLIM, SRC_AIRPLAY } src_t;
+typedef enum { SRC_NONE, SRC_RADIO, SRC_SPIN, SRC_BT, SRC_SLIM, SRC_AIRPLAY, SRC_SPOTIFY } src_t;
 
 /* ---------------- AirPlay ---------------- */
 static volatile bool s_ap_playing;
+static void sp_try_start(void);
+static esp_err_t h_spotify(httpd_req_t *r);
 static void ap_name(char *out, size_t n) { zc_full_name(out, n); }
 static void ap_set_volume(int pct) { net_set_volume(pct); }
 static void ap_playing(bool on)
@@ -35,6 +40,7 @@ static void ap_playing(bool on)
     spin_own_source(SPIN_OWN_AIRPLAY, on);
     if (on) {                                        /* the most recently started source wins */
         zc_radio_stop();
+        zs_yield(true);
         slim_pause();
         bt_status_t b; btlink_get(&b);
         if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
@@ -58,7 +64,79 @@ static void ap_start_task(void *arg)
     if (e == ESP_OK) audio_add_source(ap_render);
     ESP_LOGI(TAG, "AirPlay %s; internal memory free %u (used %d)", e == ESP_OK ? "running" : esp_err_to_name(e),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (int)(in0 - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    zc_web_add("/api/spotify", HTTP_GET, h_spotify);
+    zc_web_add("/api/spotify", HTTP_POST, h_spotify);
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    sp_try_start();
+    ESP_LOGI(TAG, "internal memory free after Spotify: %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     vTaskDelete(NULL);
+}
+
+/* ---------------- Spotify Connect ---------------- */
+static volatile bool s_sp_playing, s_sp_started;
+static void sp_playing(bool on)
+{
+    s_sp_playing = on;
+    spin_own_source(SPIN_OWN_SPOTIFY, on);
+    if (on) {
+        zc_radio_stop();
+        slim_pause();
+        ap_yield(true);
+        bt_status_t b; btlink_get(&b);
+        if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
+    }
+    zc_notify();
+}
+static const zs_host_t s_sp_host = { .name = ap_name, .set_volume = ap_set_volume, .playing = sp_playing, .changed = ap_changed };
+static bool sp_sounding(void) { if (!s_sp_playing) return false; zs_status_t z; zs_get(&z); return z.playing; }
+
+static bool sp_creds(char *id, size_t idn, char *sec, size_t secn)
+{
+    nvs_handle_t h;
+    if (nvs_open("spotify", NVS_READONLY, &h) != ESP_OK) return false;
+    bool ok = nvs_get_str(h, "id", id, &idn) == ESP_OK && nvs_get_str(h, "secret", sec, &secn) == ESP_OK && id[0] && sec[0];
+    nvs_close(h);
+    return ok;
+}
+
+static void sp_try_start(void)
+{
+    if (s_sp_started) return;
+    char id[80], sec[80];
+    if (!sp_creds(id, sizeof(id), sec, sizeof(sec))) { ESP_LOGI(TAG, "Spotify Connect waits for a client ID and secret (box page)"); return; }
+    if (zs_start(&s_sp_host, net_audio_rate(), id, sec) == ESP_OK) { s_sp_started = true; audio_add_source(zs_render); }
+    memset(sec, 0, sizeof(sec));
+}
+
+/* GET: is Spotify set up?  POST {"id":"...","secret":"..."}: keep them on the box (never sent back) */
+static esp_err_t h_spotify(httpd_req_t *r)
+{
+    if (r->method == HTTP_POST) {
+        char buf[256] = { 0 };
+        int n = r->content_len < sizeof(buf) - 1 ? httpd_req_recv(r, buf, r->content_len) : -1;
+        cJSON *j = n > 0 ? cJSON_Parse(buf) : NULL;
+        cJSON *id = cJSON_GetObjectItem(j, "id"), *sec = cJSON_GetObjectItem(j, "secret");
+        if (!cJSON_IsString(id) || !cJSON_IsString(sec) || strlen(id->valuestring) > 64 || strlen(sec->valuestring) > 64) {
+            cJSON_Delete(j);
+            return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "id and secret needed");
+        }
+        nvs_handle_t h;
+        if (nvs_open("spotify", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_str(h, "id", id->valuestring);
+            nvs_set_str(h, "secret", sec->valuestring);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        cJSON_Delete(j);
+        sp_try_start();
+    }
+    char id[80], sec[80];
+    bool have = sp_creds(id, sizeof(id), sec, sizeof(sec));
+    memset(sec, 0, sizeof(sec));
+    char out[96];
+    snprintf(out, sizeof(out), "{\"configured\":%s,\"running\":%s}", have ? "true" : "false", s_sp_started ? "true" : "false");
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_send(r, out, HTTPD_RESP_USE_STRLEN);
 }
 
 void net_airplay_start(void)
@@ -71,6 +149,7 @@ static src_t active_src(const bt_status_t *b)
 {
     if (s_radio_on) return SRC_RADIO;
     if (ap_sounding()) return SRC_AIRPLAY;
+    if (sp_sounding()) return SRC_SPOTIFY;
     if (spin_playing()) return SRC_SPIN;
     if (b->streaming) return SRC_BT;
     if (slim_playing()) return SRC_SLIM;
@@ -89,6 +168,7 @@ static src_t ctl_src(const bt_status_t *b, bool *playing)
     if (l == SRC_RADIO && zc_radio_last_preset() < 0) l = SRC_NONE;
     if (l == SRC_SLIM) l = SRC_NONE;                   /* the fallback player cannot be resumed from here */
     if (l == SRC_AIRPLAY) { ap_status_t a; ap_get(&a); if (!a.connected) l = SRC_NONE; }
+    if (l == SRC_SPOTIFY) { zs_status_t z; zs_get(&z); if (!z.connected) l = SRC_NONE; }
     return l;
 }
 
@@ -98,7 +178,7 @@ static void fill_playback(zc_state_t *s, const bt_status_t *b)
     src_t c = ctl_src(b, &playing);
     s->playing = playing;
     s->ctl_source = c == SRC_RADIO ? "radio" : (c == SRC_SPIN || c == SRC_SLIM) ? "Music Assistant" : c == SRC_BT ? "bluetooth" :
-                    c == SRC_AIRPLAY ? "AirPlay" : "";
+                    c == SRC_AIRPLAY ? "AirPlay" : c == SRC_SPOTIFY ? "Spotify" : "";
     const uint16_t pp = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PLAY) | ZC_CAP(ZC_TR_PAUSE);
     switch (c) {
     case SRC_RADIO: {
@@ -137,6 +217,20 @@ static void fill_playback(zc_state_t *s, const bt_status_t *b)
     case SRC_SLIM:
         s->caps = ZC_CAP(ZC_TR_PLAY_PAUSE) | ZC_CAP(ZC_TR_PAUSE) | ZC_CAP(ZC_TR_STOP);
         break;
+    case SRC_SPOTIFY: {
+        zs_status_t z; zs_get(&z);
+        s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
+        s->dur_ms = z.dur_ms;
+        if (z.dur_ms) {
+            int64_t p = (int64_t)z.pos_ms + (z.playing && z.pos_at_us ? (esp_timer_get_time() - z.pos_at_us) / 1000 : 0);
+            s->pos_ms = (uint32_t)(p > z.dur_ms ? z.dur_ms : p);
+        }
+        if (!s->title[0]) {
+            strlcpy(s->title, z.title, sizeof(s->title)); strlcpy(s->artist, z.artist, sizeof(s->artist));
+            strlcpy(s->album, z.album, sizeof(s->album)); strlcpy(s->art, z.art, sizeof(s->art));
+        }
+        break;
+    }
     case SRC_AIRPLAY: {
         ap_status_t a; ap_get(&a);
         s->caps = pp | ZC_CAP(ZC_TR_STOP) | ZC_CAP(ZC_TR_NEXT) | ZC_CAP(ZC_TR_PREV);
@@ -183,6 +277,12 @@ static void transport(zc_transport_t cmd, int32_t arg)
     case SRC_SLIM:
         if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) slim_pause();
         break;
+    case SRC_SPOTIFY:
+        if (cmd == ZC_TR_PLAY) zs_command(1);
+        else if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) zs_command(2);
+        else if (cmd == ZC_TR_NEXT) zs_command(3);
+        else if (cmd == ZC_TR_PREV) zs_command(4);
+        break;
     case SRC_AIRPLAY:
         if (cmd == ZC_TR_PLAY) ap_command(1);
         else if (cmd == ZC_TR_PAUSE || cmd == ZC_TR_STOP) ap_command(2);
@@ -203,7 +303,7 @@ static void get_state(zc_state_t *s)
     s->muted = audio_get_mute();
     s->room_on = amp_state() != AMP_OFF;
     bool spin = !s_radio_on && spin_playing();
-    s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
+    s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : sp_sounding() ? "Spotify" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
     if (spin) spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
     else if (!s_radio_on && b.streaming) { strlcpy(s->title, b.title, sizeof(s->title)); strlcpy(s->artist, b.artist, sizeof(s->artist)); }
     s->has_power = true;
@@ -286,7 +386,7 @@ static void radio_start(zc_codec_t codec, uint32_t kbps)
     s_radio_on = true;
     slim_pause();                                      /* the most recently started source wins */
     spin_own_source(SPIN_OWN_RADIO, true);
-    ap_yield(true);
+    ap_yield(true); zs_yield(true);
     bt_status_t b; btlink_get(&b);
     if (b.streaming) btlink_cmd(ZL_CMD_PAUSE);
     radioplay_start(codec);

@@ -22,6 +22,7 @@
 extern "C" {
 #include "zamp.h"
 #include "ap_zamp.h"
+#include "zspot.h"
 #include "zcore.h"
 #include "zlink.h"
 #include "resampler.h"
@@ -147,7 +148,7 @@ struct Player : PlayerRoleListener {
         ESP_LOGI(TAG, "stream: %lu Hz, %u bit, %u ch", (unsigned long)rate, bits, ch);
         /* the most recently started source wins: music started for this room from the server */
         s_own = 0;
-        ap_yield(true);
+        ap_yield(true); zs_yield(true);
         zc_radio_stop();
         slim_pause();
         bt_status_t b; btlink_get(&b);

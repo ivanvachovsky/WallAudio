@@ -186,6 +186,17 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <div class="kv" id="sens"></div>
 </section>
 
+<section id="spsec">
+  <h2>Spotify Connect</h2>
+  <p class="sub" id="sp_state">…</p>
+  <div id="sp_form" class="hide">
+    <p class="sub">One-time setup: make a free app at developer.spotify.com (Dashboard → Create app), then copy its Client ID and Client secret here. They stay on this box.</p>
+    <div class="row"><label>Client ID</label><div class="grow"><input type="text" id="sp_id" autocomplete="off" spellcheck="false"></div></div>
+    <div class="row"><label>Client secret</label><div class="grow"><input type="password" id="sp_sec" autocomplete="new-password"></div></div>
+    <button id="sp_save">Save</button><div class="msg" id="sp_msg"></div>
+  </div>
+</section>
+
 <section>
   <h2>Home server</h2>
   <p class="sub">Optional. Home Assistant (with its MQTT broker) or Zumungo. Leave empty to use the box on its own.</p>
@@ -291,7 +302,7 @@ const sendVol=debounce(v=>api('/api/control',{volume:+v}).finally(()=>busy=0),12
 $('vol').oninput=e=>{busy=1;$('volv').textContent=e.target.value;sendVol(e.target.value)};
 $('mute').onclick=()=>api('/api/control',{mute:!S.muted}).then(loadState);
 $('room').onclick=()=>api('/api/control',{room_on:!S.room_on}).then(loadState);
-const SRCN={radio:'Radio','Music Assistant':'Music Assistant',bluetooth:'Bluetooth'};
+const SRCN={radio:'Radio','Music Assistant':'Music Assistant',bluetooth:'Bluetooth',AirPlay:'AirPlay',Spotify:'Spotify'};
 const fmtT=ms=>{const s=Math.max(0,Math.floor(ms/1000));return (s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s/60)%60).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')};
 let PB={},pbAt=0,seeking=false,lastSong=null;
 function drawPlayback(P){
@@ -322,6 +333,12 @@ $('t_shuf').onclick=()=>tr('shuffle',PB.shuffle?0:1);
 $('t_rep').onclick=()=>tr('repeat',{off:2,all:1,one:0}[PB.repeat||'off']);
 $('pseek').oninput=()=>{seeking=true;$('pcur').textContent=fmtT($('pseek').value/1000*PB.dur_ms)};
 $('pseek').onchange=()=>{const ms=Math.round($('pseek').value/1000*PB.dur_ms);seeking=false;PB.pos_ms=ms;pbAt=performance.now();tr('seek',ms)};
+async function loadSpotify(){try{const r=await api('/api/spotify');
+  $('sp_state').textContent=r.running?'On. In the Spotify app, tap the speaker icon and choose this room.':(r.configured?'Starting…':'Off: needs a Spotify app ID (below).');
+  $('sp_form').classList.toggle('hide',!!r.running);}catch(e){$('spsec').classList.add('hide')}}
+$('sp_save').onclick=async()=>{const id=$('sp_id').value.trim(),sec=$('sp_sec').value.trim();
+  if(!id||!sec){$('sp_msg').textContent='Both are needed.';return}
+  try{await api('/api/spotify',{id,secret:sec});$('sp_sec').value='';$('sp_msg').textContent='Saved.';setTimeout(loadSpotify,3000)}catch(e){$('sp_msg').textContent=e.message}};
 const agoT=s=>s<0?'':s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago';
 async function loadRecent(){let L=[];try{L=await api('/api/recent')}catch(e){return}
   $('recentsec').classList.toggle('hide',!L.length);const box=$('recent');box.innerHTML='';
@@ -499,7 +516,7 @@ function drawMeter(t) {
 requestAnimationFrame(drawMeter);
 setInterval(pollLevel, 125);
 
-loadSettings().then(loadState).then(loadRecent);
+loadSettings().then(loadState).then(loadRecent).then(loadSpotify);
 setInterval(()=>{if(!document.hidden)loadState()},2000);
 setInterval(()=>{if(!document.hidden)loadRecent()},30000);
 </script>

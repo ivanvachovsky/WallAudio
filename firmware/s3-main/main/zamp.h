@@ -133,6 +133,7 @@ bool        spin_connected(void);
 #define SPIN_OWN_RADIO 0
 #define SPIN_OWN_BT    1
 #define SPIN_OWN_AIRPLAY 2
+#define SPIN_OWN_SPOTIFY 3
 void        spin_own_source(int which, bool on);  /* the box plays its own source: Sendspin steps aside */
 typedef struct {
     bool connected, group_playing, shuffle;

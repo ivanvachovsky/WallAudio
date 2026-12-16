@@ -1,0 +1,1 @@
+cspot + bell from sle118/squeezelite-esp32 master-v4.3 bdb78f83345ef5706103b3251c386f6d16d6e4c6 Mon Dec 14 19:18:47 2026 +0100 components/spotify/cspot (actively maintained fork of feelfreelinux/cspot)
