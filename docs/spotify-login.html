@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zumungo Streamer: Spotify sign-in</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#101214;color:#e9ecef;margin:0;padding:40px 20px}
+main{max-width:460px;margin:0 auto;background:#1a1d21;border:1px solid #2a2e34;border-radius:14px;padding:24px}
+h1{font-size:20px;margin:0 0 12px}p{color:#9aa3ad;line-height:1.45}a{color:#4ea3ff}.bad{color:#ef5b5b}
+</style>
+</head>
+<body>
+<main>
+<h1>Spotify sign-in</h1>
+<p id="m">Working…</p>
+</main>
+<script>
+/* Signs a Zumungo Streamer box in to Spotify (PKCE, no secret here), then hands the login back to the box's own page.
+   Start:  spotify-login.html?box=<the box's address>&cid=<Spotify app Client ID>
+   Spotify returns here with ?code=…&state=…  (this page's address is the app's Redirect URI) */
+const SCOPES='streaming user-read-private user-read-email user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read user-read-recently-played';
+const HERE=location.origin+location.pathname;
+const say=(t,bad)=>{const m=document.getElementById('m');m.innerHTML=t;m.className=bad?'bad':''};
+const b64u=a=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+/* only a box on the home network: name.local, or a private address */
+const okBox=h=>/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(h)&&(/\.local(:\d+)?$/i.test(h)||/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h));
+(async()=>{
+  const q=new URLSearchParams(location.search);
+  try{
+    if(q.get('box')){
+      const box=q.get('box'),cid=q.get('cid');
+      if(!okBox(box)||!/^[0-9a-f]{32}$/i.test(cid||''))throw new Error('This link is not from a Zumungo Streamer box page.');
+      const verifier=b64u(crypto.getRandomValues(new Uint8Array(48))),state=b64u(crypto.getRandomValues(new Uint8Array(16)));
+      const challenge=b64u(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
+      sessionStorage.setItem('zsp_'+state,JSON.stringify({verifier,box,cid}));
+      say('Opening Spotify…');
+      location.replace('https://accounts.spotify.com/authorize?'+new URLSearchParams({response_type:'code',client_id:cid,scope:SCOPES,
+        redirect_uri:HERE,state,code_challenge_method:'S256',code_challenge:challenge,show_dialog:'true'}));
+      return}
+    const st=q.get('state'),saved=st&&sessionStorage.getItem('zsp_'+st);
+    if(!saved)throw new Error('Start the sign-in from the box\'s page (Spotify → Sign in with Spotify).');
+    sessionStorage.removeItem('zsp_'+st);
+    const {verifier,box,cid}=JSON.parse(saved);
+    const back='http://'+box+'/';
+    if(q.get('error'))throw new Error('Spotify sign-in was cancelled. <a href="'+back+'">Back to the box</a>');
+    say('Signing in…');
+    const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({grant_type:'authorization_code',code:q.get('code'),redirect_uri:HERE,client_id:cid,code_verifier:verifier})});
+    const t=await r.json();if(!r.ok)throw new Error('Spotify: '+(t.error_description||t.error));
+    const me=await (await fetch('https://api.spotify.com/v1/me',{headers:{Authorization:'Bearer '+t.access_token}})).json();
+    if(me.product&&me.product!=='premium')say('Note: this Spotify account has no Premium; the speaker needs Premium to play.',true);
+    const login={user:me.id||'',access:t.access_token,refresh:t.refresh_token,expires:Date.now()+t.expires_in*1000};
+    const url=back+'#splogin='+encodeURIComponent(JSON.stringify(login));
+    say('Signed in. Going back to the box… <a href="'+url+'">Continue</a>');
+    setTimeout(()=>location.replace(url),me.product&&me.product!=='premium'?4000:300);
+  }catch(e){say(e.message,true)}
+})();
+</script>
+</body>
+</html>

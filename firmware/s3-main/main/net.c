@@ -108,7 +108,25 @@ static void sp_playing(bool on)
     }
     zc_notify();
 }
-static const zs_host_t s_sp_host = { .name = ap_name, .set_volume = ap_set_volume, .playing = sp_playing, .changed = ap_changed };
+/* the Spotify task runs on a PSRAM stack and must not write flash: a short task with an internal stack does it */
+static void sp_save_task(void *arg)
+{
+    char *json = (char *)arg;
+    nvs_handle_t h;
+    if (nvs_open("spotify", NVS_READWRITE, &h) == ESP_OK) {
+        if (json[0]) nvs_set_str(h, "cred", json); else nvs_erase_key(h, "cred");
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    free(json);
+    vTaskDelete(NULL);
+}
+static void sp_save_login(const char *json)
+{
+    char *c = strdup(json ? json : "");
+    if (c && xTaskCreate(sp_save_task, "sp_save", 4096, c, 3, NULL) != pdPASS) free(c);
+}
+static const zs_host_t s_sp_host = { .name = ap_name, .set_volume = ap_set_volume, .playing = sp_playing, .changed = ap_changed, .save_login = sp_save_login };
 static bool sp_sounding(void) { if (!s_sp_playing) return false; zs_status_t z; zs_get(&z); return z.playing; }
 
 static bool sp_creds(char *id, size_t idn, char *sec, size_t secn)
@@ -120,44 +138,105 @@ static bool sp_creds(char *id, size_t idn, char *sec, size_t secn)
     return ok;
 }
 
+/* a string from the "spotify" store, malloc'd (NULL if missing) */
+static char *sp_get_str(const char *key)
+{
+    nvs_handle_t h;
+    size_t n = 0;
+    char *v = NULL;
+    if (nvs_open("spotify", NVS_READONLY, &h) != ESP_OK) return NULL;
+    if (nvs_get_str(h, key, NULL, &n) == ESP_OK && n > 1 && (v = malloc(n)) && nvs_get_str(h, key, v, &n) != ESP_OK) { free(v); v = NULL; }
+    nvs_close(h);
+    return v;
+}
+static void sp_set_strs(cJSON *o, const char *const *keys, int nkeys)
+{
+    nvs_handle_t h;
+    if (nvs_open("spotify", NVS_READWRITE, &h) != ESP_OK) return;
+    for (int i = 0; i < nkeys; i++) {
+        cJSON *v = cJSON_GetObjectItem(o, keys[i]);
+        if (!o) nvs_erase_key(h, keys[i]);
+        else if (cJSON_IsString(v) && strlen(v->valuestring) < 1000) nvs_set_str(h, keys[i], v->valuestring);
+        else if (cJSON_IsNumber(v)) { char b[24]; snprintf(b, sizeof(b), "%.0f", v->valuedouble); nvs_set_str(h, keys[i], b); }
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 static void sp_try_start(void)
 {
     if (s_sp_started) return;
     char id[80], sec[80];
     if (!sp_creds(id, sizeof(id), sec, sizeof(sec))) { ESP_LOGI(TAG, "Spotify Connect waits for a client ID and secret (box page)"); return; }
-    if (zs_start(&s_sp_host, net_audio_rate(), id, sec) == ESP_OK) { s_sp_started = true; audio_add_source(zs_render); }
+    char *cred = sp_get_str("cred");
+    if (zs_start(&s_sp_host, net_audio_rate(), id, sec, cred) == ESP_OK) { s_sp_started = true; audio_add_source(zs_render); }
+    free(cred);
     memset(sec, 0, sizeof(sec));
 }
 
-/* GET: is Spotify set up?  POST {"id":"...","secret":"..."}: keep them on the box (never sent back) */
+/* GET: is Spotify set up?  GET ?tokens=1: the Web API tokens for the box page.
+   POST {"id","secret"}: the app's ID (kept on the box; the secret is never sent back).
+   POST {"login":{"user","access","refresh","expires"}}: signed in on Spotify's page: keep it and sign the box in.
+   POST {"tokens":{"access","refresh","expires"}}: the page refreshed the tokens.   POST {"logout":true} */
+static const char *const SP_TOK[] = { "user", "access", "refresh", "expires" };
 static esp_err_t h_spotify(httpd_req_t *r)
 {
     if (r->method == HTTP_POST) {
-        char buf[256] = { 0 };
-        int n = r->content_len < sizeof(buf) - 1 ? httpd_req_recv(r, buf, r->content_len) : -1;
-        cJSON *j = n > 0 ? cJSON_Parse(buf) : NULL;
+        if (r->content_len <= 0 || r->content_len > 4000) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "bad request");
+        char *buf = calloc(1, r->content_len + 1);
+        int got = 0;
+        while (buf && got < (int)r->content_len) { int n = httpd_req_recv(r, buf + got, r->content_len - got); if (n <= 0) break; got += n; }
+        cJSON *j = buf ? cJSON_Parse(buf) : NULL;
+        free(buf);
         cJSON *id = cJSON_GetObjectItem(j, "id"), *sec = cJSON_GetObjectItem(j, "secret");
-        if (!cJSON_IsString(id) || !cJSON_IsString(sec) || strlen(id->valuestring) > 64 || strlen(sec->valuestring) > 64) {
+        cJSON *login = cJSON_GetObjectItem(j, "login"), *tok = cJSON_GetObjectItem(j, "tokens");
+        if (cJSON_IsString(id) && cJSON_IsString(sec) && strlen(id->valuestring) <= 64 && strlen(sec->valuestring) <= 64) {
+            nvs_handle_t h;
+            if (nvs_open("spotify", NVS_READWRITE, &h) == ESP_OK) {
+                nvs_set_str(h, "id", id->valuestring);
+                nvs_set_str(h, "secret", sec->valuestring);
+                nvs_commit(h);
+                nvs_close(h);
+            }
+            sp_try_start();
+        } else if (cJSON_IsObject(login) && cJSON_IsString(cJSON_GetObjectItem(login, "access"))) {
+            sp_set_strs(login, SP_TOK, 4);
+            sp_try_start();
+            cJSON *u = cJSON_GetObjectItem(login, "user");
+            zs_login_token(cJSON_IsString(u) ? u->valuestring : "", cJSON_GetObjectItem(login, "access")->valuestring);
+        } else if (cJSON_IsObject(tok)) {
+            sp_set_strs(tok, SP_TOK + 1, 3);
+        } else if (cJSON_IsTrue(cJSON_GetObjectItem(j, "logout"))) {
+            sp_set_strs(NULL, SP_TOK, 4);
+            zs_logout();
+        } else {
             cJSON_Delete(j);
-            return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "id and secret needed");
-        }
-        nvs_handle_t h;
-        if (nvs_open("spotify", NVS_READWRITE, &h) == ESP_OK) {
-            nvs_set_str(h, "id", id->valuestring);
-            nvs_set_str(h, "secret", sec->valuestring);
-            nvs_commit(h);
-            nvs_close(h);
+            return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "nothing to do");
         }
         cJSON_Delete(j);
-        sp_try_start();
     }
+    char q[16] = "";
+    bool want_tokens = httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && strstr(q, "tokens=1");
     char id[80], sec[80];
     bool have = sp_creds(id, sizeof(id), sec, sizeof(sec));
     memset(sec, 0, sizeof(sec));
-    char out[96];
-    snprintf(out, sizeof(out), "{\"configured\":%s,\"running\":%s}", have ? "true" : "false", s_sp_started ? "true" : "false");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "configured", have);
+    cJSON_AddBoolToObject(o, "running", s_sp_started);
+    cJSON_AddBoolToObject(o, "linked", zs_signed_in());
+    if (have) cJSON_AddStringToObject(o, "client_id", id);
+    for (int i = 0; i < 4; i++) {
+        if (i > 0 && i < 3 && !want_tokens) continue;      /* tokens only when asked */
+        char *v = sp_get_str(SP_TOK[i]);
+        if (v) { cJSON_AddStringToObject(o, SP_TOK[i], v); free(v); }
+    }
+    char *out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
     httpd_resp_set_type(r, "application/json");
-    return httpd_resp_send(r, out, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_send(r, out ? out : "{}", HTTPD_RESP_USE_STRLEN);
+    free(out);
+    return e;
 }
 
 void net_airplay_start(void)

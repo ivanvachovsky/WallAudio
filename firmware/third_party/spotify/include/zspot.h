@@ -18,6 +18,8 @@ typedef struct {
     void (*set_volume)(int pct);              /* the Spotify app moved its slider */
     void (*playing)(bool on);                  /* Spotify started or stopped */
     void (*changed)(void);                     /* now playing changed */
+    void (*save_login)(const char *json);       /* keep this login for the next start ("" = forget it);
+                                                   called from the Spotify task (PSRAM stack): don't write flash there */
 } zs_host_t;
 
 typedef struct {
@@ -27,7 +29,11 @@ typedef struct {
     int64_t pos_at_us;
 } zs_status_t;
 
-esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const char *client_id, const char *client_secret);
+/* saved_login: what save_login stored last time (or NULL): the box signs in on its own, no phone needed */
+esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const char *client_id, const char *client_secret, const char *saved_login);
+void      zs_login_token(const char *user, const char *access_token);   /* sign in with a Web API token (box page) */
+void      zs_logout(void);
+bool      zs_signed_in(void);                  /* logged in to Spotify right now */
 size_t    zs_render(float *lr, size_t frames);
 void      zs_yield(bool yield);                /* another source took the speaker: pause Spotify */
 void      zs_get(zs_status_t *out);

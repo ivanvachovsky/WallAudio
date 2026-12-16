@@ -50,6 +50,12 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .list div:last-child{border-bottom:0}
 .list div:hover{background:#20252b}
 .list small{color:var(--dim)}
+.splist{max-height:420px}
+.splist div{align-items:center;justify-content:flex-start}
+.splist img{width:44px;height:44px;border-radius:6px;object-fit:cover;flex:0 0 44px;background:#262b31}
+.splist span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.splist div.hd{cursor:default;color:var(--dim);font-size:13px;text-transform:uppercase;background:#15181b}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.seg button{flex:1;padding:9px 6px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
 .kv span:nth-child(odd){color:var(--dim)}
 .msg{font-size:14px;margin-top:8px;min-height:18px}
@@ -155,6 +161,30 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   </details>
 </section>
 
+<section id="spsec">
+  <h2>Spotify</h2>
+  <p class="sub" id="sp_state">…</p>
+  <div id="sp_in" class="hide">
+    <button class="primary" id="sp_login">Sign in with Spotify</button>
+    <p class="sub">Needs Spotify Premium. You sign in on Spotify's own page; the box keeps you signed in.</p>
+  </div>
+  <div id="sp_ui" class="hide">
+    <div class="seg" id="sp_tabs"><button data-t="pl" class="on">Playlists</button><button data-t="liked">Liked</button><button data-t="recent">Recent</button><button data-t="search">Search</button></div>
+    <div class="row hide" id="sp_srow"><div class="grow"><input type="text" id="sp_q" placeholder="Song, artist, album or playlist"></div><button id="sp_find">Find</button></div>
+    <div class="row hide" id="sp_back"><button id="sp_backb">‹ Back</button><span class="grow sub" id="sp_title"></span><button id="sp_playall">▶ Play all</button></div>
+    <div class="list splist" id="sp_list"></div>
+    <div class="msg" id="sp_msg2"></div>
+    <p class="sub"><span id="sp_who"></span> · <a href="#" id="sp_out">Sign out</a></p>
+  </div>
+  <details id="sp_setup"><summary>Spotify app setup</summary>
+    <p class="sub">One-time: make a free app at developer.spotify.com (Dashboard → Create app). Under Redirect URIs add <b id="sp_ruri"></b>. Then copy the app's Client ID and Client secret here. They stay on this box.</p>
+    <div class="row"><label>Client ID</label><div class="grow"><input type="text" id="sp_id" autocomplete="off" spellcheck="false"></div></div>
+    <div class="row"><label>Client secret</label><div class="grow"><input type="password" id="sp_sec" autocomplete="new-password"></div></div>
+    <button id="sp_save">Save</button><div class="msg" id="sp_msg"></div>
+  </details>
+</section>
+
+
 <section>
   <h2>Sound</h2>
   <div class="btns" id="eqp"></div>
@@ -186,16 +216,6 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <div class="kv" id="sens"></div>
 </section>
 
-<section id="spsec">
-  <h2>Spotify Connect</h2>
-  <p class="sub" id="sp_state">…</p>
-  <div id="sp_form" class="hide">
-    <p class="sub">One-time setup: make a free app at developer.spotify.com (Dashboard → Create app), then copy its Client ID and Client secret here. They stay on this box.</p>
-    <div class="row"><label>Client ID</label><div class="grow"><input type="text" id="sp_id" autocomplete="off" spellcheck="false"></div></div>
-    <div class="row"><label>Client secret</label><div class="grow"><input type="password" id="sp_sec" autocomplete="new-password"></div></div>
-    <button id="sp_save">Save</button><div class="msg" id="sp_msg"></div>
-  </div>
-</section>
 
 <section>
   <h2>Home server</h2>
@@ -333,12 +353,90 @@ $('t_shuf').onclick=()=>tr('shuffle',PB.shuffle?0:1);
 $('t_rep').onclick=()=>tr('repeat',{off:2,all:1,one:0}[PB.repeat||'off']);
 $('pseek').oninput=()=>{seeking=true;$('pcur').textContent=fmtT($('pseek').value/1000*PB.dur_ms)};
 $('pseek').onchange=()=>{const ms=Math.round($('pseek').value/1000*PB.dur_ms);seeking=false;PB.pos_ms=ms;pbAt=performance.now();tr('seek',ms)};
-async function loadSpotify(){try{const r=await api('/api/spotify');
-  $('sp_state').textContent=r.running?'On. In the Spotify app, tap the speaker icon and choose this room.':(r.configured?'Starting…':'Off: needs a Spotify app ID (below).');
-  $('sp_form').classList.toggle('hide',!!r.running);}catch(e){$('spsec').classList.add('hide')}}
+/* ---- Spotify: sign in once, then browse and play here (the box is its own Spotify remote) ---- */
+const SP_LOGIN='https://ivanvachovsky.github.io/WallAudio/spotify-login.html';
+let SP={},spT=null,spTab='pl',spOpen=null;
+async function loadSpotify(){try{SP=await api('/api/spotify');}catch(e){$('spsec').classList.add('hide');return}
+  $('sp_ruri').textContent=SP_LOGIN;
+  const signed=!!SP.user;
+  $('sp_state').textContent=!SP.configured?'Off: needs a Spotify app (setup below).':!signed?'Not signed in.':SP.linked?'Ready. Pick something below. (Also shows in the Spotify app as "'+(S.name||'this room')+'".)':'Signing in to Spotify…';
+  $('sp_in').classList.toggle('hide',!SP.configured||signed);
+  $('sp_ui').classList.toggle('hide',!signed);
+  $('sp_setup').open=!SP.configured;
+  if(signed){$('sp_who').textContent='Signed in as '+SP.user;if(!$('sp_list').childElementCount)spShow()}
+  if(signed&&!SP.linked)setTimeout(loadSpotify,4000)}
 $('sp_save').onclick=async()=>{const id=$('sp_id').value.trim(),sec=$('sp_sec').value.trim();
   if(!id||!sec){$('sp_msg').textContent='Both are needed.';return}
   try{await api('/api/spotify',{id,secret:sec});$('sp_sec').value='';$('sp_msg').textContent='Saved.';setTimeout(loadSpotify,3000)}catch(e){$('sp_msg').textContent=e.message}};
+$('sp_login').onclick=()=>{location.href=SP_LOGIN+'?box='+encodeURIComponent(location.host)+'&cid='+encodeURIComponent(SP.client_id||'')};
+$('sp_out').onclick=async e=>{e.preventDefault();if(!confirm('Sign this box out of Spotify?'))return;await api('/api/spotify',{logout:true});spT=null;$('sp_list').innerHTML='';loadSpotify()};
+/* back from Spotify's sign-in page: hand the login to the box */
+(async()=>{const m=location.hash.match(/^#splogin=(.+)$/);if(!m)return;history.replaceState(null,'',location.pathname);
+  try{const L=JSON.parse(decodeURIComponent(m[1]));await api('/api/spotify',{login:L});spT={access:L.access,expires:+L.expires};}catch(e){alert('Spotify sign-in could not be saved: '+e.message)}
+  setTimeout(loadSpotify,1500)})();
+async function spToken(force){
+  if(!force&&spT&&spT.expires>Date.now()+60000)return spT.access;
+  const t=await api('/api/spotify?tokens=1');
+  if(!force&&t.access&&+t.expires>Date.now()+60000){spT={access:t.access,expires:+t.expires};return spT.access}
+  if(!t.refresh)throw new Error('not signed in');
+  const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'refresh_token',refresh_token:t.refresh,client_id:t.client_id})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.error||'sign-in expired');
+  spT={access:j.access_token,expires:Date.now()+j.expires_in*1000};
+  await api('/api/spotify',{tokens:{access:spT.access,refresh:j.refresh_token||t.refresh,expires:spT.expires}});
+  return spT.access}
+async function spApi(path,opt={},again){
+  const r=await fetch('https://api.spotify.com/v1'+path,{...opt,headers:{Authorization:'Bearer '+await spToken(again),'Content-Type':'application/json'}});
+  if(r.status===401&&!again)return spApi(path,opt,true);
+  if(r.status===204)return {};
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error((j.error&&j.error.message)||('Spotify error '+r.status));return j}
+async function spDevice(){const d=await spApi('/me/player/devices');
+  const me=(d.devices||[]).find(x=>x.name===S.name);
+  if(!me)throw new Error('The box isn\'t connected to Spotify yet. Try again in a few seconds.');return me.id}
+async function spPlay(body){msg('sp_msg2','Starting…');
+  try{const id=await spDevice();await spApi('/me/player/play?device_id='+encodeURIComponent(id),{method:'PUT',body:JSON.stringify(body)});msg('sp_msg2','');setTimeout(loadState,1500)}
+  catch(e){msg('sp_msg2',e.message,false)}}
+const spImg=o=>{const im=(o&&(o.images||(o.album&&o.album.images)))||[];return im.length?im[im.length-1].url:''};
+function spRow(img,title,sub,onclick){const d=document.createElement('div');
+  d.innerHTML=`<img src="${esc(img||'')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(title||'')}<br><small>${esc(sub||'')}</small></span>`;
+  d.onclick=onclick;$('sp_list').appendChild(d);return d}
+const spHd=t=>{const d=document.createElement('div');d.className='hd';d.textContent=t;$('sp_list').appendChild(d)};
+const spArt=t=>(t.artists||[]).map(a=>a.name).join(', ');
+async function spShow(){const L=$('sp_list');spOpen=null;$('sp_back').classList.add('hide');
+  $('sp_srow').classList.toggle('hide',spTab!=='search');
+  document.querySelectorAll('#sp_tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===spTab));
+  L.innerHTML='<div>Loading…</div>';msg('sp_msg2','');
+  try{
+    if(spTab==='pl'){const j=await spApi('/me/playlists?limit=50');L.innerHTML='';
+      spRow('','Liked Songs','Your saved songs',()=>{spTab='liked';spShow()});
+      (j.items||[]).filter(Boolean).forEach(p=>spRow(spImg(p),p.name,(p.owner&&p.owner.display_name||'')+((p.items||p.tracks)?' · '+(p.items||p.tracks).total+' songs':''),()=>spOpenPl(p)))}
+    else if(spTab==='liked'){const j=await spApi('/me/tracks?limit=50');L.innerHTML='';const uris=(j.items||[]).map(i=>i.track&&i.track.uri).filter(Boolean);
+      if(!uris.length)L.innerHTML='<div>No liked songs</div>';
+      (j.items||[]).forEach((i,k)=>i.track&&spRow(spImg(i.track),i.track.name,spArt(i.track),()=>spPlay({uris:uris.slice(k)})))}
+    else if(spTab==='recent'){const j=await spApi('/me/player/recently-played?limit=50');L.innerHTML='';const seen=new Set();
+      (j.items||[]).forEach(i=>{const t=i.track;if(!t||seen.has(t.uri))return;seen.add(t.uri);
+        spRow(spImg(t),t.name,spArt(t),()=>spPlay(i.context&&i.context.uri?{context_uri:i.context.uri,offset:{uri:t.uri}}:{uris:[t.uri]}))});
+      if(!seen.size)L.innerHTML='<div>Nothing played yet</div>'}
+    else{L.innerHTML='';$('sp_q').focus()}
+  }catch(e){L.innerHTML='';msg('sp_msg2',e.message,false)}}
+async function spOpenPl(p){const L=$('sp_list');spOpen=p;$('sp_back').classList.remove('hide');$('sp_title').textContent=p.name;L.innerHTML='<div>Loading…</div>';
+  let j;try{j=await spApi('/playlists/'+p.id+'/items?limit=100')}catch(e){try{j=await spApi('/playlists/'+p.id+'/tracks?limit=100')}catch(e2){j=null}}
+  L.innerHTML='';if(!j||!(j.items||[]).length){L.innerHTML='<div>Spotify doesn\'t list the songs of this playlist here. Tap "Play all".</div>';return}
+  j.items.forEach(i=>{const t=i.item||i.track;if(!t||!t.uri)return;spRow(spImg(t),t.name,spArt(t),()=>spPlay({context_uri:p.uri,offset:{uri:t.uri}}))})}
+$('sp_playall').onclick=()=>spOpen&&spPlay({context_uri:spOpen.uri});
+$('sp_backb').onclick=()=>spShow();
+document.querySelectorAll('#sp_tabs button').forEach(b=>b.onclick=()=>{spTab=b.dataset.t;spShow()});
+async function spFind(){const q=$('sp_q').value.trim();if(!q)return;const L=$('sp_list');L.innerHTML='<div>Searching…</div>';
+  try{const j=await spApi('/search?type=track,artist,album,playlist&limit=10&q='+encodeURIComponent(q));L.innerHTML='';
+    const tr=(j.tracks&&j.tracks.items||[]).filter(Boolean),ar=(j.artists&&j.artists.items||[]).filter(Boolean),al=(j.albums&&j.albums.items||[]).filter(Boolean),pl=(j.playlists&&j.playlists.items||[]).filter(Boolean);
+    if(tr.length){spHd('Songs');tr.forEach(t=>spRow(spImg(t),t.name,spArt(t),()=>spPlay({uris:[t.uri]})))}
+    if(ar.length){spHd('Artists');ar.forEach(a=>spRow(spImg(a),a.name,'Artist',()=>spPlay({context_uri:a.uri})))}
+    if(al.length){spHd('Albums');al.forEach(a=>spRow(spImg(a),a.name,spArt(a),()=>spPlay({context_uri:a.uri})))}
+    if(pl.length){spHd('Playlists');pl.forEach(p=>spRow(spImg(p),p.name,p.owner&&p.owner.display_name||'',()=>spOpenPl(p)))}
+    if(!L.childElementCount)L.innerHTML='<div>Nothing found</div>'}
+  catch(e){L.innerHTML='';msg('sp_msg2',e.message,false)}}
+$('sp_find').onclick=spFind;$('sp_q').onkeydown=e=>{if(e.key==='Enter')spFind()};
 const agoT=s=>s<0?'':s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago';
 async function loadRecent(){let L=[];try{L=await api('/api/recent')}catch(e){return}
   $('recentsec').classList.toggle('hide',!L.length);const box=$('recent');box.innerHTML='';

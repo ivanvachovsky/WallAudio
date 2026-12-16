@@ -180,7 +180,7 @@ public:
         }
     }
 
-    bool registered = false;
+    bool registered = false, autoLogin = false;
     void run()
     {
         ESP_LOGI(TAG, "starting (step: login data)");
@@ -189,6 +189,7 @@ public:
         if (!registered) { registered = true; bell::MDNSService::registerService(blob->getDeviceName(), "_spotify-connect", "_tcp", "", 80,
                                            { {"VERSION", "1.0"}, {"CPath", "/spotify_info"}, {"Stack", "SP"} }); }
         ESP_LOGI(TAG, "ready: waiting for the Spotify app");
+        if (autoLogin) { autoLogin = false; clientConnected.give(); }   /* saved login: sign in now */
         for (;;) {
             clientConnected.wait();                           /* the Spotify app chose this speaker */
             auto ctx = cspot::Context::createFromBlob(blob);
@@ -202,7 +203,16 @@ public:
             ctx->config.authData = ctx->session->authenticate(blob);
             ctx->config.clientId = s_client_id;
             ctx->config.clientSecret = s_client_secret;
-            if (ctx->config.authData.empty()) { ESP_LOGE(TAG, "Spotify login failed"); continue; }
+            if (ctx->config.authData.empty()) {
+                ESP_LOGE(TAG, "Spotify login failed");
+                if (blob->authType == AuthenticationType_AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS && s_host && s_host->save_login) s_host->save_login("");
+                continue;
+            }
+            ESP_LOGI(TAG, "signed in to Spotify");
+            ctx->config.username = blob->username;
+            blob->authData = ctx->config.authData;          /* reusable from now on */
+            blob->authType = AuthenticationType_AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS;
+            if (s_host && s_host->save_login) s_host->save_login(ctx->getCredentialsJson().c_str());
             spirc = std::make_unique<cspot::SpircHandler>(ctx);
             linked = true;
             spirc->getTrackPlayer()->setDataCallback([this](uint8_t *d, size_t n, std::string_view id) { return pcmWrite(d, n, id); });
@@ -304,7 +314,7 @@ static esp_err_t h_add_user(httpd_req_t *r)
 }
 
 /* ---------------- C API ---------------- */
-extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const char *client_id, const char *client_secret)
+extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const char *client_id, const char *client_secret, const char *saved_login)
 {
     s_host = host;
     s_out_rate = out_rate;
@@ -329,10 +339,36 @@ extern "C" esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const ch
     if (host && host->name) host->name(name, sizeof(name));
     ESP_LOGI(TAG, "starting (step: player task)");
     s_player = new SpotPlayer(name);
+    s_player->blob = std::make_shared<cspot::LoginBlob>(name);
+    if (saved_login && saved_login[0]) {
+        try { s_player->blob->loadJson(saved_login); s_player->autoLogin = true; ESP_LOGI(TAG, "signing in with the saved login"); }
+        catch (...) { ESP_LOGW(TAG, "saved login unreadable"); }
+    }
     zc_web_add("/spotify_info", HTTP_GET, h_info);
     zc_web_add("/spotify_info", HTTP_POST, h_add_user);
     return s_player->startTask() ? ESP_OK : ESP_FAIL;
 }
+
+extern "C" void zs_login_token(const char *user, const char *access_token)
+{
+    if (!s_player || !s_player->blob || !access_token || !access_token[0]) return;
+    if (s_player->linked) s_player->linked = false;       /* drop the old session first */
+    s_player->blob->username = user ? user : "";
+    s_player->blob->authData.assign(access_token, access_token + strlen(access_token));
+    s_player->blob->authType = AuthenticationType_AUTHENTICATION_SPOTIFY_TOKEN;
+    ESP_LOGI(TAG, "signing in from the box page");
+    s_player->clientConnected.give();
+}
+
+extern "C" void zs_logout(void)
+{
+    if (!s_player) return;
+    s_player->linked = false;
+    if (s_player->blob) s_player->blob->authData.clear();
+    if (s_host && s_host->save_login) s_host->save_login("");
+}
+
+extern "C" bool zs_signed_in(void) { return s_player && s_player->linked; }
 
 extern "C" void zs_get(zs_status_t *out)
 {
