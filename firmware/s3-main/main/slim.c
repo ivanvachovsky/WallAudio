@@ -96,10 +96,25 @@ static uint32_t s_server_ip;
 static uint32_t jiffies(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 /* ---------------- audio side (called from the audio task, every 5 ms) ---------------- */
+/* the 1 MB ring is taken from PSRAM on first use only (Squeezebox is a fallback; memory is shared with every source) */
+static bool ring_ready(void)
+{
+    if (s_ring.buf) return true;
+    float (*b)[2] = heap_caps_malloc(RING_FRAMES * sizeof(float) * 2, MALLOC_CAP_SPIRAM);
+    uint32_t frames = RING_FRAMES;
+    if (!b) { b = heap_caps_malloc(RING_FRAMES / 4 * sizeof(float) * 2, MALLOC_CAP_SPIRAM); frames = RING_FRAMES / 4; }
+    if (!b) { ESP_LOGE(TAG, "no memory for the music buffer"); return false; }
+    s_ring.mask = frames - 1;
+    s_ring.head = 0; s_ring.base = RS_HIST;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    s_ring.buf = b;
+    return true;
+}
+
 static size_t render(float *lr, size_t frames)
 {
     out_state_t st = s_o.out;
-    if (st == OUT_STOPPED || st == OUT_PAUSED) return 0;
+    if (st == OUT_STOPPED || st == OUT_PAUSED || !s_ring.buf) return 0;
     uint32_t fill = (uint32_t)rs_fillf(&s_ring);
     if (st == OUT_BUFFERING) {
         bool ready = fill >= s_o.threshold_frames || s_s.st == SS_DONE;
@@ -402,6 +417,7 @@ static void stream_task(void *arg)
         uint32_t gen = s_s.gen;
         s_s.stop = false;
         s_s.bytes_rx = 0;
+        if (!ring_ready()) { s_s.st = SS_FAILED; s_s.fail_event = true; continue; }
         int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = s_s.port, .sin_addr.s_addr = s_s.ip };
         struct timeval tv = { .tv_sec = 10 };
@@ -729,10 +745,7 @@ void slim_pause(void)
 esp_err_t slim_init(uint32_t out_rate)
 {
     s_out_rate = out_rate;
-    s_ring.buf = heap_caps_malloc(RING_FRAMES * sizeof(float) * 2, MALLOC_CAP_SPIRAM);
-    if (!s_ring.buf) s_ring.buf = heap_caps_malloc(RING_FRAMES / 4 * sizeof(float) * 2, MALLOC_CAP_8BIT);
-    if (!s_ring.buf) return ESP_ERR_NO_MEM;
-    s_ring.mask = (heap_caps_get_allocated_size(s_ring.buf) >= RING_FRAMES * 8 ? RING_FRAMES : RING_FRAMES / 4) - 1;
+    s_ring.mask = RING_FRAMES - 1;                  /* the buffer itself comes with the first stream */
     s_ring.head = 0; s_ring.base = RS_HIST;
     s_tx = xSemaphoreCreateMutex();
     rs_init();

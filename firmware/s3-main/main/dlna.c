@@ -50,7 +50,7 @@
 
 static const char *TAG = "dlna";
 
-#define RING_FRAMES  (1u << 17)          /* 131072 frames: 2.7 s at 48 kHz, ~1 MB of PSRAM */
+#define RING_FRAMES  (1u << 16)          /* 65536 frames: 1.4 s at 48 kHz, 512 kB of PSRAM, taken on first use */
 #define MAX_SUBS     8
 #define MAX_SERVERS  12
 #define MAX_QUEUE    1000
@@ -578,7 +578,7 @@ static struct {
 static size_t render(float *lr, size_t frames)
 {
     pstate_t st = s_ps;
-    if (st == PS_STOPPED || st == PS_PAUSED) return 0;
+    if (st == PS_STOPPED || st == PS_PAUSED || !s_ring.buf) return 0;
     uint32_t fill = (uint32_t)rs_fillf(&s_ring);
     if (st == PS_BUFFERING) {
         uint32_t rate = s_o.cur_rate;
@@ -1038,8 +1038,20 @@ static void flush_ring(void)
     s_next_started = false;
 }
 
+static bool ring_ready(void)
+{
+    if (s_ring.buf) return true;
+    float (*b)[2] = heap_caps_malloc(RING_FRAMES * sizeof(float) * 2, MALLOC_CAP_SPIRAM);
+    if (!b) { ESP_LOGE(TAG, "no memory for the music buffer (PSRAM free %u)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); return false; }
+    s_ring.head = 0; s_ring.base = RS_HIST;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    s_ring.buf = b;
+    return true;
+}
+
 static void start_stream(const char *url, uint32_t start_ms, bool queued)
 {
+    if (!ring_ready()) { s_rx.ev_failed = true; return; }
     if (!queued) rx_abort();
     uint32_t gen = ++s_rx.gen;
     (void)gen;
@@ -1673,7 +1685,7 @@ static esp_err_t cm_action(httpd_req_t *r, const char *act, const char *b, const
  * events (GENA)
  * ====================================================================================== */
 typedef struct { bool used, initial; int svc; char sid[48]; char cb[200]; uint32_t seq; int64_t expires_us; uint8_t fails; } sub_t;
-static sub_t s_subs[MAX_SUBS];
+static EXT_RAM_BSS_ATTR sub_t s_subs[MAX_SUBS];
 static SemaphoreHandle_t s_sub_lock;
 static TaskHandle_t s_evt_task;
 
@@ -1955,7 +1967,7 @@ static void ssdp_task(void *arg)
  * music-library browser (for the box page)
  * ====================================================================================== */
 typedef struct { char udn[64], name[64], ctl[200]; } server_t;
-static server_t s_srv[MAX_SERVERS];
+static EXT_RAM_BSS_ATTR server_t s_srv[MAX_SERVERS];
 static int s_nsrv;
 static int64_t s_srv_at;
 static SemaphoreHandle_t s_browse_lock;
@@ -2303,9 +2315,7 @@ static void start_task(void *arg)
 esp_err_t dlna_init(uint32_t out_rate)
 {
     s_out_rate = out_rate;
-    s_ring.buf = heap_caps_malloc(RING_FRAMES * sizeof(float) * 2, MALLOC_CAP_SPIRAM);
-    if (!s_ring.buf) return ESP_ERR_NO_MEM;
-    s_ring.mask = RING_FRAMES - 1;
+    s_ring.mask = RING_FRAMES - 1;                  /* the buffer itself comes with the first song */
     s_ring.head = 0; s_ring.base = RS_HIST;
     s_rx.fd = -1;
     uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
