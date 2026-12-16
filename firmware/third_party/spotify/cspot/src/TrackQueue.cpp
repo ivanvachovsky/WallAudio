@@ -8,6 +8,7 @@
 
 #include "AccessKeyFetcher.h"
 #include "BellTask.h"
+#include "BellUtils.h"
 #include "CDNAudioFile.h"
 #include "CSpotContext.h"
 #include "HTTPClient.h"
@@ -419,6 +420,7 @@ void TrackQueue::runTask() {
   std::deque<std::shared_ptr<QueuedTrack>> trackQueue;
 
   while (isRunning) {
+    try {  /* zamp: an error here (a lost connection) must not take the whole box down */
     processSemaphore->twait(100);
 
     // Make sure we have the newest access key
@@ -441,6 +443,13 @@ void TrackQueue::runTask() {
       if (track) {
         this->processTrack(track);
       }
+    }
+      } catch (const std::exception& e) {
+      CSPOT_LOG(error, "task error: %s", e.what());
+      BELL_SLEEP_MS(1000);
+    } catch (...) {
+      CSPOT_LOG(error, "task error");
+      BELL_SLEEP_MS(1000);
     }
   }
 }

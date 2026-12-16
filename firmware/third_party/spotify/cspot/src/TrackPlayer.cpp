@@ -109,6 +109,7 @@ void TrackPlayer::seekMs(size_t ms) {
 }
 
 void TrackPlayer::runTask() {
+    try {  /* zamp: an error here must not take the whole box down */
   std::scoped_lock lock(runningMutex);
 
   std::shared_ptr<QueuedTrack> track, newTrack = nullptr;
@@ -271,7 +272,14 @@ void TrackPlayer::runTask() {
       this->eofCallback();
     }
   }
-}
+    } catch (const std::exception& e) {
+      CSPOT_LOG(error, "player task error: %s", e.what());
+      BELL_SLEEP_MS(1000);
+    } catch (...) {
+      CSPOT_LOG(error, "player task error");
+      BELL_SLEEP_MS(1000);
+    }
+  }
 
 size_t TrackPlayer::_vorbisRead(void* ptr, size_t size, size_t nmemb) {
   if (this->currentTrackStream == nullptr) {
