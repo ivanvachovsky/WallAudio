@@ -360,6 +360,12 @@ extern "C" void zs_login_token(const char *user, const char *access_token)
     s_player->clientConnected.give();
 }
 
+extern "C" void zs_set_app(const char *client_id, const char *client_secret)
+{
+    s_client_id = client_id ? client_id : "";
+    s_client_secret = client_secret ? client_secret : "";
+}
+
 extern "C" void zs_logout(void)
 {
     if (!s_player) return;

@@ -33,6 +33,7 @@ typedef struct {
 esp_err_t zs_start(const zs_host_t *host, uint32_t out_rate, const char *client_id, const char *client_secret, const char *saved_login);
 void      zs_login_token(const char *user, const char *access_token);   /* sign in with a Web API token (box page) */
 void      zs_logout(void);
+void      zs_set_app(const char *client_id, const char *client_secret);   /* new app ID: used from the next sign-in */
 bool      zs_signed_in(void);                  /* logged in to Spotify right now */
 size_t    zs_render(float *lr, size_t frames);
 void      zs_yield(bool yield);                /* another source took the speaker: pause Spotify */

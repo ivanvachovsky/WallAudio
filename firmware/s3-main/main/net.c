@@ -65,8 +65,11 @@ static EXT_RAM_NOINIT_ATTR boot_guard_t s_guard;
 
 static void guard_clear(TimerHandle_t t) { s_guard.crashes = 0; ESP_LOGI(TAG, "ran 3 minutes without a crash"); }
 
+static volatile bool s_sp_allowed;      /* Spotify may start (not before the network wait, never in safe mode) */
 static void ap_start_task(void *arg)
 {
+    zc_web_add("/api/spotify", HTTP_GET, h_spotify);     /* settings work right away; Spotify itself starts later */
+    zc_web_add("/api/spotify", HTTP_POST, h_spotify);
     esp_reset_reason_t rr = esp_reset_reason();
     if (s_guard.magic != GUARD_MAGIC || rr == ESP_RST_POWERON) { s_guard.magic = GUARD_MAGIC; s_guard.crashes = 0; }
     if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) s_guard.crashes++;
@@ -85,9 +88,8 @@ static void ap_start_task(void *arg)
     if (e == ESP_OK) audio_add_source(ap_render);
     ESP_LOGI(TAG, "AirPlay %s; internal memory free %u (used %d)", e == ESP_OK ? "running" : esp_err_to_name(e),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (int)(in0 - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
-    zc_web_add("/api/spotify", HTTP_GET, h_spotify);
-    zc_web_add("/api/spotify", HTTP_POST, h_spotify);
     vTaskDelay(pdMS_TO_TICKS(2000));
+    s_sp_allowed = true;
     sp_try_start();
     ESP_LOGI(TAG, "internal memory free after Spotify: %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     vTaskDelete(NULL);
@@ -165,11 +167,19 @@ static void sp_set_strs(cJSON *o, const char *const *keys, int nkeys)
 
 static void sp_try_start(void)
 {
-    if (s_sp_started) return;
+    if (s_sp_started || !s_sp_allowed) return;
     char id[80], sec[80];
     if (!sp_creds(id, sizeof(id), sec, sizeof(sec))) { ESP_LOGI(TAG, "Spotify Connect waits for a client ID and secret (box page)"); return; }
     char *cred = sp_get_str("cred");
-    if (zs_start(&s_sp_host, net_audio_rate(), id, sec, cred) == ESP_OK) { s_sp_started = true; audio_add_source(zs_render); }
+    if (zs_start(&s_sp_host, net_audio_rate(), id, sec, cred) == ESP_OK) {
+        s_sp_started = true;
+        audio_add_source(zs_render);
+        if (!cred) {                                /* signed in on the page before Spotify had started */
+            char *u = sp_get_str("user"), *a = sp_get_str("access");
+            if (a) zs_login_token(u ? u : "", a);
+            free(u); free(a);
+        }
+    }
     free(cred);
     memset(sec, 0, sizeof(sec));
 }
@@ -198,7 +208,7 @@ static esp_err_t h_spotify(httpd_req_t *r)
                 nvs_commit(h);
                 nvs_close(h);
             }
-            sp_try_start();
+            if (s_sp_started) zs_set_app(id->valuestring, sec->valuestring); else sp_try_start();
         } else if (cJSON_IsObject(login) && cJSON_IsString(cJSON_GetObjectItem(login, "access"))) {
             sp_set_strs(login, SP_TOK, 4);
             sp_try_start();
