@@ -851,8 +851,13 @@ static bool rx_play(const char *url0, uint32_t start_ms, uint32_t gen)
             else if (!dec_feed(buf, k, false, gen, &first, offset ? 0 : start_ms)) { hc_close(c); s_rx.fd = -1; break; }
         }
         size_t carry = peek_carry; peek_carry = 0;
+        int64_t busy_since = esp_timer_get_time();
         for (;;) {
             if (s_rx.gen != gen) break;
+            if (esp_timer_get_time() - busy_since > 30000) {     /* decoding fast (a seek, or catching up): let other tasks run */
+                vTaskDelay(1);
+                busy_since = esp_timer_get_time();
+            }
             int k = hc_read(c, buf + carry, sizeof(buf) - carry);
             if (k <= 0) break;
             got += k;
