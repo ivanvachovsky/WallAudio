@@ -9,6 +9,7 @@
 #include "esp_cpu_utils.h"
 #include "freertos/xtensa_context.h"
 #include "zcore.h"
+#include "esp32s3/rom/cache.h"
 
 void __real_esp_panic_handler(panic_info_t *info);
 
@@ -24,6 +25,7 @@ void __wrap_esp_panic_handler(panic_info_t *info)
 {
     char h[12];
     zc_log_raw("\n*** CRASH: ");
+    Cache_WriteBack_All();
     if (info && info->reason) zc_log_raw(info->reason);
     zc_log_raw("\n");
     const XtExcFrame *f = info ? (const XtExcFrame *)info->frame : NULL;
@@ -39,5 +41,6 @@ void __wrap_esp_panic_handler(panic_info_t *info)
         }
         zc_log_raw("\n");
     }
+    Cache_WriteBack_All();          /* PSRAM sits behind a write-back cache: push the report out before the reset */
     __real_esp_panic_handler(info);
 }
