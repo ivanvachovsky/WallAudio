@@ -35,6 +35,8 @@
 #include "esp_heap_caps.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
+#include "esp_tls.h"
+#include "esp_crt_bundle.h"
 #include "esp_audio_simple_dec.h"
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
@@ -282,10 +284,12 @@ static void url_decode(char *s)
     *o = 0;
 }
 
-static bool parse_url(const char *url, char *host, size_t hn, uint16_t *port, const char **path)
+static bool parse_url_tls(const char *url, char *host, size_t hn, uint16_t *port, const char **path, bool *tls)
 {
-    if (strncasecmp(url, "http://", 7)) return false;               /* home media servers use plain HTTP */
-    const char *h = url + 7;
+    bool s = !strncasecmp(url, "https://", 8);
+    if (!s && strncasecmp(url, "http://", 7)) return false;
+    if (tls) *tls = s; else if (s) return false;                    /* events and libraries: plain HTTP only */
+    const char *h = url + (s ? 8 : 7);
     const char *slash = strchr(h, '/');
     size_t len = slash ? (size_t)(slash - h) : strlen(h);
     const char *at = memchr(h, '@', len);                           /* user:pass@ is not used here */
@@ -294,9 +298,13 @@ static bool parse_url(const char *url, char *host, size_t hn, uint16_t *port, co
     size_t hl = colon ? (size_t)(colon - h) : len;
     if (!hl || hl >= hn) return false;
     memcpy(host, h, hl); host[hl] = 0;
-    *port = colon ? (uint16_t)atoi(colon + 1) : 80;
+    *port = colon ? (uint16_t)atoi(colon + 1) : (s ? 443 : 80);
     *path = slash ? slash : "/";
     return true;
+}
+static bool parse_url(const char *url, char *host, size_t hn, uint16_t *port, const char **path)
+{
+    return parse_url_tls(url, host, hn, port, path, NULL);
 }
 
 static void my_ip(char *out, size_t n) { zc_wifi_ip(out, n); }
@@ -306,6 +314,7 @@ static void my_ip(char *out, size_t n) { zc_wifi_ip(out, n); }
  * ====================================================================================== */
 typedef struct {
     int fd;
+    esp_tls_t *tls;              /* https (songs from streaming services, sent by apps) */
     int status;
     bool chunked, chunk_eof;
     int64_t length;              /* body length, -1 unknown */
@@ -316,6 +325,29 @@ typedef struct {
     uint8_t pre[1024]; size_t pre_n, pre_off;
 } hc_t;
 
+static bool send_all(int fd, const void *d, size_t n);
+static void hc_close(hc_t *c);
+static int hc_recv(hc_t *c, void *b, size_t n)
+{
+    if (!c->tls) return recv(c->fd, b, n, 0);
+    for (;;) {
+        int k = esp_tls_conn_read(c->tls, b, n);
+        if (k == ESP_TLS_ERR_SSL_WANT_READ || k == ESP_TLS_ERR_SSL_WANT_WRITE) continue;
+        return k < 0 ? -1 : k;
+    }
+}
+static bool hc_send(hc_t *c, const void *d, size_t n)
+{
+    if (!c->tls) return send_all(c->fd, d, n);
+    const uint8_t *p = d;
+    while (n) {
+        int k = esp_tls_conn_write(c->tls, p, n);
+        if (k == ESP_TLS_ERR_SSL_WANT_READ || k == ESP_TLS_ERR_SSL_WANT_WRITE) continue;
+        if (k <= 0) return false;
+        p += k; n -= k;
+    }
+    return true;
+}
 static int hc_raw(hc_t *c, uint8_t *b, size_t n)
 {
     if (c->pre_off < c->pre_n) {
@@ -323,7 +355,7 @@ static int hc_raw(hc_t *c, uint8_t *b, size_t n)
         memcpy(b, c->pre + c->pre_off, k); c->pre_off += k;
         return (int)k;
     }
-    return recv(c->fd, b, n, 0);
+    return hc_recv(c, b, n);
 }
 
 static int connect_to(const char *host, uint16_t port, int timeout_ms)
@@ -365,33 +397,47 @@ static bool hc_open(hc_t *c, const char *method, const char *url, const char *ex
 {
     memset(c, 0, sizeof(*c));
     c->fd = -1; c->length = -1; c->total = -1;
-    char host[96]; uint16_t port; const char *path;
-    if (!parse_url(url, host, sizeof(host), &port, &path)) { ESP_LOGW(TAG, "not an http:// address"); return false; }
-    c->fd = connect_to(host, port, timeout_ms);
-    if (c->fd < 0) { ESP_LOGW(TAG, "%s:%u: no connection", host, port); return false; }
+    char host[96]; uint16_t port; const char *path; bool tls = false;
+    if (!parse_url_tls(url, host, sizeof(host), &port, &path, &tls)) { ESP_LOGW(TAG, "not a web address"); return false; }
+    if (tls) {
+        esp_tls_cfg_t tc = { .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = timeout_ms };
+        c->tls = esp_tls_init();
+        if (!c->tls || esp_tls_conn_new_sync(host, strlen(host), port, &tc, c->tls) != 1) {
+            ESP_LOGW(TAG, "%s:%u: no secure connection", host, port);
+            if (c->tls) esp_tls_conn_destroy(c->tls);
+            c->tls = NULL;
+            return false;
+        }
+        esp_tls_get_conn_sockfd(c->tls, &c->fd);
+        struct timeval tv = { .tv_sec = timeout_ms / 1000 + 1 };
+        setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    } else {
+        c->fd = connect_to(host, port, timeout_ms);
+        if (c->fd < 0) { ESP_LOGW(TAG, "%s:%u: no connection", host, port); return false; }
+    }
     sb_t q;
     if (!sb_init(&q, 512)) { close(c->fd); c->fd = -1; return false; }
     sb_fmt(&q, "%s ", method); sb_str(&q, path);
     sb_fmt(&q, " HTTP/1.1\r\nHost: %s", host);
-    if (port != 80) sb_fmt(&q, ":%u", port);
+    if (port != (tls ? 443 : 80)) sb_fmt(&q, ":%u", port);
     sb_fmt(&q, "\r\nUser-Agent: Zumungo/%s UPnP/1.0 DLNADOC/1.50\r\nAccept: */*\r\nConnection: close\r\n", esp_app_get_description()->version);
     if (extra) sb_str(&q, extra);
     if (body) sb_fmt(&q, "Content-Length: %u\r\n", (unsigned)blen);
     sb_str(&q, "\r\n");
-    bool ok = !q.oom && send_all(c->fd, q.b, q.n) && (!body || send_all(c->fd, body, blen));
+    bool ok = !q.oom && hc_send(c, q.b, q.n) && (!body || hc_send(c, body, blen));
     sb_free(&q);
-    if (!ok) { close(c->fd); c->fd = -1; return false; }
+    if (!ok) { hc_close(c); return false; }
     /* headers */
     char *h = ps_malloc(4096);
-    if (!h) { close(c->fd); c->fd = -1; return false; }
+    if (!h) { hc_close(c); return false; }
     size_t hn = 0; char *eoh = NULL;
     while (hn < 4095) {
-        int k = recv(c->fd, h + hn, 4095 - hn, 0);
+        int k = hc_recv(c, h + hn, 4095 - hn);
         if (k <= 0) break;
         hn += k; h[hn] = 0;
         if ((eoh = strstr(h, "\r\n\r\n"))) break;
     }
-    if (!eoh) { ESP_LOGW(TAG, "%s:%u: no reply (%u bytes)", host, port, (unsigned)hn); free(h); close(c->fd); c->fd = -1; return false; }
+    if (!eoh) { ESP_LOGW(TAG, "%s:%u: no reply (%u bytes)", host, port, (unsigned)hn); free(h); hc_close(c); return false; }
     size_t body_at = eoh + 4 - h;
     c->pre_n = hn - body_at < sizeof(c->pre) ? hn - body_at : sizeof(c->pre);
     memcpy(c->pre, h + body_at, c->pre_n);
@@ -437,7 +483,12 @@ static int hc_read(hc_t *c, uint8_t *b, size_t n)
     return k;
 }
 
-static void hc_close(hc_t *c) { if (c->fd >= 0) close(c->fd); c->fd = -1; }
+static void hc_close(hc_t *c)
+{
+    if (c->tls) { esp_tls_conn_destroy(c->tls); c->tls = NULL; }      /* closes its socket too */
+    else if (c->fd >= 0) close(c->fd);
+    c->fd = -1;
+}
 
 /* the whole body into a new PSRAM string (at most cap bytes) */
 static char *hc_read_all(hc_t *c, size_t cap)
@@ -1424,7 +1475,7 @@ static esp_err_t avt_action(httpd_req_t *r, const char *act, const char *b, cons
         char *uri = xml_text_dup(b, e, next ? "NextURI" : "CurrentURI");
         char *meta = xml_text_dup(b, e, next ? "NextURIMetaData" : "CurrentURIMetaData");
         if (!uri || (!next && !uri[0])) { free(uri); free(meta); sb_free(&a); return soap_fault(r, 402, "Invalid Args"); }
-        if (uri[0] && strncasecmp(uri, "http://", 7)) { free(uri); free(meta); sb_free(&a); return soap_fault(r, 716, "Resource not found"); }
+        if (uri[0] && strncasecmp(uri, "http://", 7) && strncasecmp(uri, "https://", 8)) { free(uri); free(meta); sb_free(&a); return soap_fault(r, 716, "Resource not found"); }
         if (meta && !meta[0]) { free(meta); meta = NULL; }
         post(next ? OP_SET_NEXT : OP_SET_URI, 0, uri, meta);
         vTaskDelay(pdMS_TO_TICKS(30));                           /* let it be applied before the app asks back */
