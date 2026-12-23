@@ -164,6 +164,23 @@ static esp_err_t h_post(httpd_req_t *r)
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "on"))) s_on = cJSON_IsTrue(v);
     if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "sens")) && v->valueint >= 0 && v->valueint <= 2) s_sens = v->valueint;
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "chime"))) s_chime = cJSON_IsTrue(v);
+    if (cJSON_IsTrue(cJSON_GetObjectItem(j, "rewrite")) && s_map) {   /* self-test: write the same model again and load it, as an upload does */
+        hdr_t h; memcpy(&h, s_map, sizeof(h));
+        const size_t n = sizeof(h) + PAD(h.json_len) + PAD(h.model_len);
+        uint8_t *c = !memcmp(h.magic, "ZWW1", 4) && n < 600000 ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : NULL, *b = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL);
+        if (c && b) {
+            memcpy(c, s_map, n);
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            unload();
+            esp_partition_erase_range(s_part, 0, (n + 4095) & ~4095u);
+            for (size_t o = 0; o < n; o += 4096) { size_t k = n - o < 4096 ? n - o : 4096; memcpy(b, c + o, k); esp_partition_write(s_part, o, b, k); }
+            load();
+            xSemaphoreGive(s_lock);
+        }
+        free(c); free(b);
+        cJSON_Delete(j);
+        return reply(r, s_w ? NULL : s_err);
+    }
     cJSON_Delete(j);
     nvs_handle_t h;
     if (nvs_open("zamp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "wwon", s_on); nvs_set_u8(h, "wwsens", s_sens); nvs_set_u8(h, "wwchime", s_chime); nvs_commit(h); nvs_close(h); }
