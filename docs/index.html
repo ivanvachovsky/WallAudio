@@ -123,7 +123,7 @@ async function install() {
   try { await loader.main(); chip = loader.chip.CHIP_NAME; }
   catch (e) {
     try { await transport.disconnect(); } catch (_) {}
-    return fail('Could not talk to the board.', 'Hold the BOOT button, tap RST, release BOOT, then try again. ' + e.message);
+    return fail('Could not talk to the board.', 'Dev board: hold BOOT, tap RST, release BOOT. Box: unplug USB, join the two pads of the empty BOOT button, plug in, count to three, let go. Then try again. ' + e.message);
   }
   const role = $('bttest').checked ? 'bt-test' : undefined;
   const build = manifest.builds.find(b => b.chipFamily === chip && b.role === role);
@@ -253,7 +253,7 @@ async function openImprov(port, info) {
 async function improvSetup(port, info) {
   status('Waiting for the board to start…'); detail('');
   io = await openImprov(port, info);
-  if (!io) return fail('The board did not come back after restarting.', 'Press its RST button, then click "Wi-Fi setup only".');
+  if (!io) return fail('The board did not come back after restarting.', 'Unplug it, plug it back in, then click "Wi-Fi setup only".');
   let infoMsg = null;
   for (let t = 0; t < 25 && !infoMsg; t++) {             // the firmware needs a few seconds to start
     io.send(rpc(3));
@@ -261,7 +261,7 @@ async function improvSetup(port, info) {
   }
   if (!infoMsg) {
     await io.close();
-    return fail('The board is not answering.', 'If it stays in download mode, press its RST button, then click "Wi-Fi setup only". The messages below may show why.');
+    return fail('The board is not answering.', 'The firmware is installed. Unplug the board, plug it back in, then click "Wi-Fi setup only".');
   }
   const [fw, ver, chip, name] = infoMsg.strings;
   status(name + ' is running ' + fw + ' ' + ver + '.', 'ok');
@@ -328,7 +328,7 @@ async function join() {
     $('done_hint').innerHTML = 'Its settings page is at <b>' + url + '</b>' + (host ? ' and at <b>http://' + host + '.local/</b>' : '') + '. Bookmark it.';
     $('done_link').href = url;
   } catch (e) {
-    status('No answer from the board while joining.', 'bad'); detail('Try again, or press RST and click "Wi-Fi setup only".');
+    status('No answer from the board while joining.', 'bad'); detail('Try again, or unplug the board, plug it back in and click "Wi-Fi setup only".');
   } finally {
     $('b_join').disabled = $('b_rescan').disabled = false;
   }

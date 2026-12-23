@@ -51,6 +51,7 @@ static SemaphoreHandle_t s_lock;       /* protects s_st and UART writes */
 static volatile bool s_uart_ready;     /* false while the flasher owns the UART */
 static TaskHandle_t s_rx_task;
 static int64_t s_last_hello;
+static volatile bool s_ask_now;        /* ask for the version every second until it answers */
 static volatile uint32_t s_rx_bytes;
 static bt_event_cb_t s_cb;
 static char s_name[48];
@@ -180,7 +181,7 @@ static void rx_task(void *arg)
             zlink_feed(&rx, buf, n, on_frame, NULL);
         }
         TickType_t now = xTaskGetTickCount();
-        if (now - last_req > pdMS_TO_TICKS(5000)) {
+        if (now - last_req > pdMS_TO_TICKS(s_ask_now && !s_last_hello ? 1000 : 5000)) {
             last_req = now;
             say_hello_config();
             xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -190,6 +191,21 @@ static void rx_task(void *arg)
             xSemaphoreGive(s_lock);
         }
     }
+}
+
+/* The chip only gives its version when asked and needs about 1.5 s to start: ask every second,
+   and call it silent only after ms without an answer. */
+static bool wait_hello(uint32_t ms)
+{
+    s_ask_now = true;
+    bt_status_t st = {0};
+    for (uint32_t t = 0; t < ms; t += 100) {
+        btlink_get(&st);
+        if (st.alive) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    s_ask_now = false;
+    return st.alive;
 }
 
 static esp_err_t uart_open(void)
@@ -292,6 +308,7 @@ static void updater_task(void *arg)
     if (!pkg_load()) goto wait;
     for (int attempt = 0; attempt < 3; attempt++) {
         bt_status_t st;
+        wait_hello(10000);
         btlink_get(&st);
         if (st.alive && strcmp(st.version, btlink_embedded_version()) == 0) {
             ESP_LOGI(TAG, "Bluetooth chip runs %s (current)", st.version);
@@ -299,10 +316,12 @@ static void updater_task(void *arg)
         }
         ESP_LOGW(TAG, "Bluetooth chip %s (embedded %s): updating", st.alive ? st.version : "not answering",
                  btlink_embedded_version());
-        if (btlink_flash() == ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(4000));
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(2000));
+        btlink_flash();
+        if (attempt == 2) {                          /* the last try: say how it ended */
+            bool ok = wait_hello(10000);
+            btlink_get(&st);
+            if (ok) ESP_LOGI(TAG, "Bluetooth chip runs %s", st.version);
+            else ESP_LOGE(TAG, "Bluetooth chip still not answering after 3 tries");
         }
     }
 wait:
