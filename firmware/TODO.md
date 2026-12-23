@@ -56,3 +56,9 @@
 - Tests: tests/voice_test.py runs voice_core.c against aioesphomeapi (the Hub's own library): 23 checks. tests/micdsp_test.c.
 - Not encrypted yet: voice goes in the clear inside the home network. Before selling: ESPHome noise encryption (libsodium is already in third_party).
 - Next: step 3 wake word on the box (microWakeWord, model partition), step 4 listening over music (echo cancellation).
+
+## Voice step 2 confirmed (Dec 23, 10:30)
+- The Hub (Home Assistant 2026.7.2) connected; "What time is it" was heard and answered through the box. Added by address by Ivan's Zumungo agent.
+- Two assistant and two wake-word selects per box: made by the Hub for every voice satellite (its esphome select.py), not by our firmware. Leave the second ones.
+- Zumungo side, not ours: Find hides the voice service because the MAC already has a card; the answers use the Hub pipeline's voice, not the Dots' house voice.
+- Watch before the wake word: least free internal memory so far 5 kB. Move buffers to PSRAM first.
