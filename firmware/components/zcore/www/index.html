@@ -215,7 +215,9 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <h2>Lights</h2>
   <div class="row"><label>Style</label><div class="grow"><select id="light">
     <option value="0">Normal</option><option value="1">Music pulse: level bar</option>
-    <option value="2">Music pulse: centre</option><option value="3">Music pulse: soft glow</option></select></div></div>
+    <option value="2">Music pulse: centre</option><option value="3">Music pulse: soft glow</option>
+    <option value="4">Equalizer</option></select></div></div>
+  <p class="sub hide" id="lighteq">The line shows the sound curve: bass at the left, treble at the right. Blue is turned down, green is 0, yellow to red is turned up. In this style, hold + or − on the box to step through the sound presets, one every 2 seconds. To use those keys for pairing or the microphones, choose another style or switch the room off.</p>
   <div class="row"><label>Brightest</label><div class="grow"><input type="range" id="ledmax" min="0" max="100"></div><div id="ledmaxv" style="min-width:44px;text-align:right"></div></div>
   <div class="row"><label>Presence flash</label><div class="grow"><select id="pflash"><option value="0">Off</option><option value="1">On (setup aid)</option></select></div></div>
   <div class="row"><label>Room empty after</label><div class="grow"><select id="pclear">
@@ -308,6 +310,7 @@ function drawState(){
     if(!window._scanned){window._scanned=1;scan('s_nets','s_scanmsg','s_ssid')}return}
   $('setup').classList.add('hide');$('app').classList.remove('hide');
   $('name').textContent=S.name;
+  if(C&&S.eq_preset!==undefined&&S.eq_preset!==C.eq_preset&&Date.now()-savedAt>3000)loadSettings();   /* changed at the box or by a server */
   const w=S.wifi;$('wifipill').textContent=w.state==='connected'?('Wi-Fi '+w.rssi+' dBm'):w.state;$('wifipill').className='pill '+(w.state==='connected'?'ok':'warn');
   const r=S.radio;
   $('title').textContent=S.song||(r.playing?r.station:'')||'Nothing playing';
@@ -340,7 +343,7 @@ function drawSettings(){
   $('roomname').value=C.room;$('s_room').value=/^Streamer [0-9A-F]{4}$/.test(C.room)?'':C.room;$('s_room').placeholder='Kitchen';
   $('bal').value=C.balance||0;$('balv').textContent=balText(C.balance||0);
   $('maxvol').value=C.max_volume;$('maxvolv').textContent=C.max_volume+' %';
-  $('light').value=C.light_style;$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
+  $('light').value=C.light_style;$('lighteq').classList.toggle('hide',C.light_style!==4);$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
   $('pflash').value=C.presence_flash?1:0;
   const pc=$('pclear');if(![...pc.options].some(o=>+o.value===C.presence_clear_s))pc.add(new Option(C.presence_clear_s,C.presence_clear_s));pc.value=C.presence_clear_s;
   $('rate').value=C.audio_rate;
@@ -349,13 +352,18 @@ function drawSettings(){
   C.radio.forEach((p,i)=>{const b=document.createElement('button');b.innerHTML=`${esc(p.name||(p.url?'Station':'Empty'))}<small>Preset ${i+1}</small>`;
     b.disabled=!p.url;b.onclick=()=>play({preset:i});pr.appendChild(b);sl.add(new Option(`${i+1}: ${p.name||'empty'}`,i))});
   const ep=$('eqp');ep.innerHTML='';C.eq_names.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.classList.toggle('on',C.eq_preset===i);
-    b.onclick=()=>{const eq=i<C.eq_presets.length?C.eq_presets[i]:C.eq;save({eq_preset:i});C.eq_preset=i;C.eq=eq.slice();drawSettings()};ep.appendChild(b)});
+    b.onclick=()=>{const eq=i<C.eq_presets.length?C.eq_presets[i]:(C.eq_preset===6?C.eq:C.eq_custom);save({eq_preset:i});C.eq_preset=i;C.eq=eq.slice();drawSettings()};ep.appendChild(b)});
   const eq=$('eq');eq.innerHTML='';C.eq.forEach((v,i)=>{const d=document.createElement('div');
     d.innerHTML=`<b>${v>0?'+':''}${v}</b><input type="range" min="-12" max="12" step="1" value="${v}"><span>${fmtHz(C.eq_freqs[i])}</span>`;
-    const inp=d.querySelector('input');inp.oninput=()=>{C.eq[i]=+inp.value;d.querySelector('b').textContent=(inp.value>0?'+':'')+inp.value;saveEq()};eq.appendChild(d)});
+    const tint=()=>{if(C.light_style===4)d.querySelector('b').style.color=inp.style.accentColor=eqCol(C.eq[i])};
+    const inp=d.querySelector('input');tint();inp.oninput=()=>{C.eq[i]=+inp.value;C.eq_custom=C.eq.slice();tint();d.querySelector('b').textContent=(inp.value>0?'+':'')+inp.value;saveEq()};eq.appendChild(d)});
 }
+/* same colours as the light line (lightshow.c: eq_stop) */
+const EQC=[[-12,120,0,255],[-6,0,0,255],[-3,0,90,255],[-1,0,190,150],[0,0,220,0],[1,120,200,0],[2,200,160,0],[4,255,80,0],[6,255,0,0],[12,255,0,60]];
+function eqCol(v){let i=0;while(i<EQC.length-2&&v>EQC[i+1][0])i++;const a=EQC[i],b=EQC[i+1],t=(v-a[0])/(b[0]-a[0]);return 'rgb('+[1,2,3].map(k=>Math.round(a[k]+(b[k]-a[k])*t)).join()+')'}
 const saveEq=debounce(()=>{save({eq:C.eq});C.eq_preset=6;document.querySelectorAll('#eqp button').forEach((b,i)=>b.classList.toggle('on',i===6))},300);
-async function save(o){try{await api('/api/settings',o)}catch(e){alert('Not saved: '+e.message)}}
+let savedAt=0;
+async function save(o){savedAt=Date.now();try{await api('/api/settings',o)}catch(e){alert('Not saved: '+e.message)}}
 async function play(o){msg('r_msg','Connecting…');try{await api('/api/radio',o);setTimeout(()=>{loadState();msg('r_msg','')},2500)}catch(e){msg('r_msg',e.message,false)}}
 const sendVol=debounce(v=>api('/api/control',{volume:+v}).finally(()=>busy=0),120);
 
@@ -528,7 +536,7 @@ $('bal').oninput=e=>{const b=balSnap(+e.target.value);$('balv').textContent=balT
 $('bal').onchange=e=>{const b=balSnap(+e.target.value);e.target.value=b;C.balance=b;save({balance:b})};
 $('bal').ondblclick=e=>{e.target.value=0;$('balv').textContent=balText(0);C.balance=0;save({balance:0})};
 $('maxvol').oninput=e=>{$('maxvolv').textContent=e.target.value+' %'};$('maxvol').onchange=e=>save({max_volume:+e.target.value});
-$('light').onchange=e=>save({light_style:+e.target.value});
+$('light').onchange=e=>{C.light_style=+e.target.value;save({light_style:C.light_style});drawSettings()};
 $('ledmax').oninput=e=>{$('ledmaxv').textContent=e.target.value+' %'};$('ledmax').onchange=e=>save({led_max:+e.target.value});
 $('pflash').onchange=e=>save({presence_flash:e.target.value==='1'});
 $('pclear').onchange=e=>save({presence_clear_s:+e.target.value});

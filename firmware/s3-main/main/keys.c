@@ -4,7 +4,8 @@
  *   held 2 s                            -> KEY_UP_HOLD / KEY_DN_HOLD (once)
  *   both pressed within 150 ms, tap     -> KEY_BOTH_TAP (mute)
  *   both held 2 s                       -> KEY_BOTH_HOLD (room off)
- * No auto-repeat: a held key is reserved for the 2 s functions (pairing, mic mute).
+ * While keys_set_repeat(true): one key held -> KEY_UP_REPEAT / KEY_DN_REPEAT after 2 s and every 2 s after
+ * that, instead of its hold function (the Equalizer light style steps through the sound presets).
  */
 #include "zamp.h"
 #include "board.h"
@@ -17,11 +18,14 @@
 #define BOTH_WINDOW_MS 150
 
 static key_cb_t s_cb;
+static volatile bool s_repeat;
+void keys_set_repeat(bool on) { s_repeat = on; }
 
 static void keys_task(void *arg)
 {
     int cnt[2] = {0}, stable[2] = {0};
     int down_ms = 0;
+    bool rep = false;                                /* this press repeats; decided when it reaches 2 s */
     bool both = false, fired = false, used[2] = {false, false};
     for (;;) {
         int raw[2] = { gpio_get_level(PIN_BTN_UP) == 0, gpio_get_level(PIN_BTN_DN) == 0 };
@@ -38,9 +42,13 @@ static void keys_task(void *arg)
             if (used[0] && used[1] && down_ms <= BOTH_WINDOW_MS + POLL_MS * DEBOUNCE) both = true;
             if (!fired && down_ms >= HOLD_MS) {
                 fired = true;
+                rep = s_repeat && !both && used[0] != used[1];
+                if (rep) s_cb(used[0] ? KEY_UP_REPEAT : KEY_DN_REPEAT); else
                 if (both) s_cb(KEY_BOTH_HOLD);
                 else if (used[0] && !used[1]) s_cb(KEY_UP_HOLD);
                 else if (used[1] && !used[0]) s_cb(KEY_DN_HOLD);
+            } else if (rep && used[0] != used[1] && down_ms % HOLD_MS == 0) {
+                s_cb(used[0] ? KEY_UP_REPEAT : KEY_DN_REPEAT);
             }
         } else if (down_ms > 0) {
             if (!fired) {
@@ -49,7 +57,7 @@ static void keys_task(void *arg)
                 else if (used[1] && !used[0]) s_cb(KEY_DN_TAP);
                 /* both keys pressed far apart: ignored */
             }
-            down_ms = 0; both = false; fired = false;
+            down_ms = 0; both = false; fired = false; rep = false;
         }
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }

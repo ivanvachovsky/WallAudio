@@ -476,6 +476,11 @@ void net_volume_changed(void)
     zc_notify();
 }
 
+static esp_timer_handle_t s_eq_timer;
+static volatile int s_eq_dir;
+static void eq_step_cb(void *arg) { zc_eq_step(s_eq_dir); }
+void net_eq_step(int dir) { s_eq_dir = dir; esp_timer_stop(s_eq_timer); esp_timer_start_once(s_eq_timer, 1000); }   /* writes flash: not on the key task's small stack */
+
 static void set_volume(int v)
 {
     audio_set_mute(false);
@@ -525,6 +530,7 @@ static void apply_settings(const zc_settings_t *c)
     audio_set_balance(c->balance);
     leds_set_brightness(c->led_max);
     ui_set_light_style(c->light_style);
+    ui_set_eq(c->eq);
     audio_set_eq(c->eq);
     if (s_rate_at_boot && c->audio_rate != s_rate_at_boot) {
         ESP_LOGW(TAG, "audio format changed to %lu Hz: restarting", (unsigned long)c->audio_rate);
@@ -567,6 +573,8 @@ void net_start(void)
 {
     esp_timer_create_args_t a = { .callback = save_volume, .name = "savevol" };
     esp_timer_create(&a, &s_save_vol);
+    esp_timer_create_args_t q = { .callback = eq_step_cb, .name = "eqstep" };
+    esp_timer_create(&q, &s_eq_timer);
     esp_timer_create_args_t r = { .callback = do_restart, .name = "restart" };
     esp_timer_create(&r, &s_restart);
     zc_start(&s_pf, "Streamer-Amp Rev C");

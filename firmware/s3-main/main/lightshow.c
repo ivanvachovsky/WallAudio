@@ -54,3 +54,20 @@ bool light_frame(light_t *s, int style, float l_db, float r_db, float bal_l, flo
     }
     return true;
 }
+
+/* same colours as eqCol() on the page. Close steps around 0: the presets only use a few dB */
+static const struct { int8_t db; uint8_t c[3]; } eq_stop[] = {
+    { -12, { 120, 0, 255 } }, { -6, { 0, 0, 255 } }, { -3, { 0, 90, 255 } }, { -1, { 0, 190, 150 } }, { 0, { 0, 220, 0 } },
+    { 1, { 120, 200, 0 } }, { 2, { 200, 160, 0 } }, { 4, { 255, 80, 0 } }, { 6, { 255, 0, 0 } }, { 12, { 255, 0, 60 } },
+};
+void light_eq(const int8_t db[10], uint8_t out[][3], int n)
+{
+    const int ns = sizeof(eq_stop) / sizeof(eq_stop[0]);
+    for (int i = 0; i < n; i++) {
+        int v = db[i * 10 / n], k = 0;
+        v = v < -12 ? -12 : v > 12 ? 12 : v;
+        while (k < ns - 2 && v > eq_stop[k + 1].db) k++;
+        const int a = eq_stop[k].db, w = eq_stop[k + 1].db - a;
+        for (int c = 0; c < 3; c++) out[i][c] = (uint8_t)(eq_stop[k].c[c] + (eq_stop[k + 1].c[c] - eq_stop[k].c[c]) * (v - a) / w);
+    }
+}

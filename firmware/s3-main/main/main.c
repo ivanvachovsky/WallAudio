@@ -42,6 +42,8 @@ static void on_key(key_event_t ev)
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
     case KEY_UP_HOLD: btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
     case KEY_DN_HOLD: mic_power(!mic_is_on()); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = esp_timer_get_time() + 3000000; break;
+    case KEY_UP_REPEAT: net_eq_step(1); return;
+    case KEY_DN_REPEAT: net_eq_step(-1); return;
     case KEY_BOTH_HOLD:
         amp_request(!amp_requested());
         if (!amp_requested()) { btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop(); }
@@ -59,13 +61,24 @@ static void on_key(key_event_t ev)
 
 /* ---------------- LED user interface ---------------- */
 static volatile uint8_t s_light_style;
-void ui_set_light_style(uint8_t style) { s_light_style = style; }
+static int8_t s_eq_db[10];
+static volatile int64_t s_eq_until;              /* show the curve until then, even without music */
+void ui_set_light_style(uint8_t style)
+{
+    if (style == ZC_LIGHT_EQ && s_light_style != style) s_eq_until = esp_timer_get_time() + 10000000;
+    s_light_style = style;
+}
+void ui_set_eq(const int8_t db[10])
+{
+    if (memcmp(s_eq_db, db, sizeof(s_eq_db))) { memcpy(s_eq_db, db, sizeof(s_eq_db)); s_eq_until = esp_timer_get_time() + 10000000; }
+}
 void ui_show_mics(uint32_t ms) { s_mic_until = esp_timer_get_time() + ms * 1000LL; }
 
 static void ui_task(void *arg)
 {
     int last_vol = -1;
     static light_t show;
+    int64_t heard = 0;
     static uint8_t line[LED_LINE_N][3];
     int64_t prev = esp_timer_get_time();
     for (;;) {
@@ -84,6 +97,12 @@ static void ui_task(void *arg)
         const int bal = audio_get_balance();
         bool moving = music && light_frame(&show, style, lv[0], lv[1], bal > 0 ? 1.0f - bal / 100.0f : 1.0f, bal < 0 ? 1.0f + bal / 100.0f : 1.0f, (now - prev) / 1e6f, line, LED_LINE_N);
         prev = now;
+        keys_set_repeat(style == ZC_LIGHT_EQ && room);
+        if (style == ZC_LIGHT_EQ) {                  /* the curve, while something plays (and 5 s of silence) or it just changed */
+            if (lv[0] > -60 || lv[1] > -60) heard = now;
+            moving = music && (now < s_eq_until || (heard && now - heard < 5000000));
+            if (moving) light_eq(s_eq_db, line, LED_LINE_N);
+        }
 
         leds_fill(0, 0, 0);
         /* light line, highest priority first */

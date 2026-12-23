@@ -38,3 +38,9 @@
 ## 0.11.3 (Dec 22)
 - Level bar approved by Ivan ("perfect"): do not change. Centre: left half = left channel, right half = right channel, after the balance slider.
   Soft glow: whole line in one candle amber, swelling slowly with the music.
+
+## 0.11.4 (Dec 23)
+- New light style Equalizer: two lights per band, bass left, colour = gain (blue down, green 0, yellow to red up); shown while music plays and 10 s after
+  a change. In this style only, with the room on: hold + / - steps to the next / previous sound preset, first after 2 s and then every 2 s; the 2 s functions
+  (pairing, microphones) need another style or room off. Both held still switches the room. Volume taps and mute unchanged.
+- The Custom curve is kept when another preset is chosen (it used to be lost); it joins the key scrolling once it exists.

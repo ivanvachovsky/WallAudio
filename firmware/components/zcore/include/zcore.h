@@ -19,7 +19,7 @@ extern "C" {
 #define ZC_PRESETS    6           /* internet radio presets per room */
 #define ZC_EQ_CUSTOM  6           /* preset index meaning "custom" */
 
-typedef enum { ZC_LIGHT_NORMAL = 0, ZC_LIGHT_PULSE_BAR, ZC_LIGHT_PULSE_CENTRE, ZC_LIGHT_PULSE_GLOW } zc_light_t;
+typedef enum { ZC_LIGHT_NORMAL = 0, ZC_LIGHT_PULSE_BAR, ZC_LIGHT_PULSE_CENTRE, ZC_LIGHT_PULSE_GLOW, ZC_LIGHT_EQ } zc_light_t;
 
 typedef struct {
     char     room[32];            /* "Kitchen" -> shown as "Zumungo Kitchen" */
@@ -42,6 +42,12 @@ typedef struct {
        as a prefix and the new fields take their defaults. */
     int8_t   balance;             /* -100 left only .. 0 centre .. +100 right only */
 } zc_settings_t;
+
+/* The Custom curve is kept apart (own NVS key), so choosing another preset does not lose it. */
+void zc_eq_custom_get(int8_t out[ZC_EQ_BANDS]);
+uint8_t zc_eq_preset(void);
+/* next (+1) or previous (-1) sound preset, round and round; Custom takes part once it has been made */
+void zc_eq_step(int dir);
 
 extern const char *const zc_eq_names[ZC_EQ_CUSTOM + 1];
 extern const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS];

@@ -72,6 +72,7 @@ void      leds_test(void);                    /* walks every LED R, G, B, white 
 typedef enum { KEY_UP_TAP, KEY_DN_TAP, KEY_UP_HOLD, KEY_DN_HOLD, KEY_BOTH_TAP, KEY_BOTH_HOLD, KEY_UP_REPEAT, KEY_DN_REPEAT } key_event_t;
 typedef void (*key_cb_t)(key_event_t ev);
 esp_err_t keys_init(key_cb_t cb);
+void      keys_set_repeat(bool on);        /* a held key repeats every 2 s instead of its hold function */
 bool      keys_both_held_at_boot(uint32_t ms);
 
 /* sensors.c — VEML6030, SHT40, LD2410B */
@@ -131,6 +132,8 @@ bool        net_source_active(void);     /* a source is open (its sound may stil
 
 /* diag.c — sound tests from the page */
 void        diag_init(void);
+void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */
+void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */
 void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
 void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */
 

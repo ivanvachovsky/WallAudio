@@ -32,6 +32,8 @@ const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS] = {
 };
 
 static zc_settings_t s_cfg;
+static int8_t s_eq_custom[ZC_EQ_BANDS];
+#define EQ_CUSTOM_KEY "eqcustom"
 static SemaphoreHandle_t s_lock;
 static const zc_platform_t *s_pf;
 
@@ -147,7 +149,7 @@ static void sanitize(zc_settings_t *c)
     for (int i = 0; i < ZC_EQ_BANDS; i++) { if (c->eq[i] > 12) c->eq[i] = 12; if (c->eq[i] < -12) c->eq[i] = -12; }
     if (c->max_volume < 10 || c->max_volume > 100) c->max_volume = 100;
     if (c->volume > c->max_volume) c->volume = c->max_volume;
-    if (c->light_style > ZC_LIGHT_PULSE_GLOW) c->light_style = ZC_LIGHT_NORMAL;
+    if (c->light_style > ZC_LIGHT_EQ) c->light_style = ZC_LIGHT_NORMAL;
     if (c->led_max > 100) c->led_max = 100;
     if (c->presence_clear_s < 5 || c->presence_clear_s > 3600) c->presence_clear_s = 30;
     if (c->audio_rate != 96000) c->audio_rate = 48000;
@@ -181,6 +183,11 @@ static void load(void)
         } else {
             ESP_LOGW(TAG, "no saved settings: defaults");
         }
+        size_t cs = sizeof(s_eq_custom);
+        if (nvs_get_blob(h, EQ_CUSTOM_KEY, s_eq_custom, &cs) != ESP_OK || cs != sizeof(s_eq_custom)) {
+            memset(s_eq_custom, 0, sizeof(s_eq_custom));
+            if (s_cfg.eq_preset == ZC_EQ_CUSTOM) memcpy(s_eq_custom, s_cfg.eq, sizeof(s_eq_custom));
+        }
         nvs_close(h);
     }
     sanitize(&s_cfg);
@@ -194,9 +201,32 @@ static esp_err_t save(const zc_settings_t *c)
     esp_err_t e = nvs_open("zcore", NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
     e = nvs_set_blob(h, SETTINGS_KEY, &st, sizeof(st));
+    if (e == ESP_OK && c->eq_preset == ZC_EQ_CUSTOM) e = nvs_set_blob(h, EQ_CUSTOM_KEY, s_eq_custom, sizeof(s_eq_custom));
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
     return e;
+}
+
+void zc_eq_custom_get(int8_t out[ZC_EQ_BANDS])
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(out, s_eq_custom, ZC_EQ_BANDS);
+    xSemaphoreGive(s_lock);
+}
+uint8_t zc_eq_preset(void) { return s_cfg.eq_preset; }
+
+void zc_eq_step(int dir)
+{
+    static const int8_t none[ZC_EQ_BANDS];
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) return;
+    zc_settings_get(c);
+    const int n = memcmp(s_eq_custom, none, sizeof(none)) ? ZC_EQ_CUSTOM + 1 : ZC_EQ_CUSTOM;
+    int p = c->eq_preset + (dir > 0 ? 1 : -1);
+    c->eq_preset = p < 0 ? n - 1 : p >= n ? 0 : p;
+    ESP_LOGI(TAG, "sound: %s", zc_eq_names[c->eq_preset]);
+    zc_settings_set(c);
+    free(c);
 }
 
 void zc_settings_get(zc_settings_t *out)
@@ -212,7 +242,10 @@ esp_err_t zc_settings_set(const zc_settings_t *in)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     old = s_cfg;
     s_cfg = *in;
+    if (s_cfg.eq_preset == ZC_EQ_CUSTOM && old.eq_preset != ZC_EQ_CUSTOM && !memcmp(in->eq, old.eq, sizeof(old.eq)))
+        memcpy(s_cfg.eq, s_eq_custom, sizeof(s_eq_custom));      /* back to Custom: its own curve, not the last preset's */
     sanitize(&s_cfg);
+    if (s_cfg.eq_preset == ZC_EQ_CUSTOM) memcpy(s_eq_custom, s_cfg.eq, sizeof(s_eq_custom));
     esp_err_t e = save(&s_cfg);
     zc_settings_t now = s_cfg;
     xSemaphoreGive(s_lock);
