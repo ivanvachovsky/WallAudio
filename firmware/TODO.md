@@ -20,3 +20,9 @@
 ## Before the 30-unit order (hardware)
 - Find a lower-loss output coil for the same footprint (ferrite, or 15 uH + 680 nF, which TI also uses), check JLC stock, and prove it on one
   prototype board first. Fallback: 36 V supply (recheck Cat5 current).
+
+## Verified on the first real unit with 0.11.0 (Dec 22, room off, internal recording)
+- Limiter: 0 dBFS tone at volume 100 leaves at -4.0 dBFS (ceiling from 48.1 V), harmonics at least 127 dB below the tone. The digital path is clean
+  for tones; poor sound must come from elsewhere (source/decoder, DAC, amplifier, speakers, EQ or level). 
+- Both chips updated over the network, no Bluetooth reflash at start.
+- Still to confirm by ear/hand: microphones, amplifier sleep and wake, pairing a second phone while the first plays.
