@@ -33,6 +33,12 @@ static eq_design_t s_eq, s_eq_next;
 static volatile bool s_eq_pending;
 static int8_t s_eq_db[EQ_BANDS];
 static portMUX_TYPE s_eq_mux = portMUX_INITIALIZER_UNLOCKED;
+/* limiter: the amplifier clips above s_ceiling (from the supply voltage); see limit_block() */
+static volatile float s_ceiling = 0.60f;
+static volatile float s_lim_now = 1.0f, s_lim_min = 1.0f;
+static volatile uint32_t s_lim_ms;
+static int32_t *volatile s_cap;             /* diagnostics: copy of what goes to the DAC */
+static volatile size_t s_cap_n, s_cap_at;
 #define MAX_SRC 8
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
@@ -47,6 +53,34 @@ static float vol_to_gain(int pct, bool mute)
     return powf(10.0f, db / 20.0f);
 }
 
+/* Peak limiter with one block (5 ms) of look-ahead. The block going out now was held back; its gain moves in a
+   straight line to a value that is safe for it and for the next one, so nothing ever passes the ceiling and
+   there is no hard clipping. Let go slowly (about 0.2 s) so it does not pump. */
+static void limit_block(const float *next, const float *cur, float *g, float *need_cur, size_t frames, int32_t *tx)
+{
+    float pk = 0;
+    for (size_t i = 0; i < frames * 2; i++) { float a = fabsf(next[i]); if (a > pk) pk = a; }
+    const float c = s_ceiling;
+    float need_next = pk > c ? c / pk : 1.0f;
+    float g1 = *g + (1.0f - *g) * 0.025f;
+    if (g1 > *need_cur) g1 = *need_cur;
+    if (g1 > need_next) g1 = need_next;
+    const float st = (g1 - *g) / frames;
+    float gg = *g;
+    for (size_t i = 0; i < frames; i++) {
+        gg += st;
+        for (int k = 0; k < 2; k++) {
+            float v = cur[2 * i + k] * gg;
+            if (v > 0.999f) v = 0.999f; else if (v < -0.999f) v = -0.999f;
+            tx[2 * i + k] = (int32_t)(v * 2147483648.0f);
+        }
+    }
+    if (g1 < 0.98f) s_lim_ms += BLOCK_MS;
+    if (g1 < s_lim_min) s_lim_min = g1;
+    s_lim_now = g1;
+    *g = g1; *need_cur = need_next;
+}
+
 static void audio_task(void *arg)
 {
     const size_t frames = s_rate * BLOCK_MS / 1000;
@@ -55,6 +89,8 @@ static void audio_task(void *arg)
     float *net = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float *tmp = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
     float *mix = heap_caps_malloc(frames * 2 * sizeof(float), MALLOC_CAP_INTERNAL);
+    float *held = heap_caps_calloc(frames * 2, sizeof(float), MALLOC_CAP_INTERNAL);
+    float lim_g = 1.0f, lim_need = 1.0f;
     static eq_state_t eqs[EQ_BANDS];
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
@@ -122,13 +158,18 @@ static void audio_task(void *arg)
               lv_sq[0] += l * l; lv_sq[1] += r * r; }
             gain += step; bal_l += bl_step; bal_r += br_step;
             l *= gain * bal_l; r *= gain * bal_r;
-            if (l > 0.999f) l = 0.999f; else if (l < -0.999f) l = -0.999f;
-            if (r > 0.999f) r = 0.999f; else if (r < -0.999f) r = -0.999f;
             float a = fabsf(l) > fabsf(r) ? fabsf(l) : fabsf(r);
             if (a > out_pk) out_pk = a;
-            tx[2 * i] = (int32_t)(l * 2147483648.0f);
-            tx[2 * i + 1] = (int32_t)(r * 2147483648.0f);
+            mix[2 * i] = l; mix[2 * i + 1] = r;
         }
+        limit_block(mix, held, &lim_g, &lim_need, frames, tx);
+        { float *t = held; held = mix; mix = t; }
+        { int32_t *cap = s_cap; size_t at = s_cap_at;
+          if (cap && at < s_cap_n) {
+              size_t n = s_cap_n - at < frames ? s_cap_n - at : frames;
+              memcpy(cap + 2 * at, tx, n * 2 * sizeof(int32_t));
+              s_cap_at = at + n;
+          } }
         gain = target; bal_l = bl_t; bal_r = br_t;
         size_t wr;
         i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
@@ -200,6 +241,22 @@ void audio_set_eq(const int8_t db[EQ_BANDS])
     taskEXIT_CRITICAL(&s_eq_mux);
     ESP_LOGI(TAG, "EQ %s, peak %+.1f dB (designed in %lld ms)", d.bypass ? "flat" : "on", 20.0f * log10f(d.peak), us / 1000);
 }
+void audio_set_ceiling(float c) { s_ceiling = c < 0.1f ? 0.1f : c > 0.98f ? 0.98f : c; }
+void audio_limit_get(audio_limit_t *o)
+{
+    o->ceiling_db = 20.0f * log10f(s_ceiling);
+    o->now_db = 20.0f * log10f(s_lim_now);
+    o->max_db = 20.0f * log10f(s_lim_min); s_lim_min = 1.0f;
+    o->limited_ms = s_lim_ms; s_lim_ms = 0;
+}
+void audio_capture(int32_t *lr, size_t frames)
+{
+    s_cap = NULL;
+    vTaskDelay(pdMS_TO_TICKS(15));                 /* the audio task is past its copy */
+    s_cap_at = 0; s_cap_n = frames;
+    s_cap = lr;
+}
+bool audio_capturing(void) { return s_cap && s_cap_at < s_cap_n; }
 void audio_bt_raw(uint32_t out[8]) { memcpy(out, s_bt_raw, sizeof(s_bt_raw)); }
 
 void audio_tone(float hz, float dbfs)

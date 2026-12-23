@@ -63,6 +63,8 @@ static zl_state_t s_state = ZL_ST_IDLE;
 static bool s_connected, s_asleep;
 static esp_bd_addr_t s_peer;
 static int64_t s_pair_until;             /* esp_timer us; 0 = not pairing */
+static esp_bd_addr_t s_next;             /* a new phone has paired: it takes over from s_peer */
+static int64_t s_next_at;                /* when to call it (esp_timer us); 0 = nobody waiting */
 static uint8_t s_vol = 64;               /* AVRCP 0..127 */
 static bool s_vol_ntf;                   /* phone registered for volume notifications */
 static esp_avrc_rn_evt_cap_mask_t s_peer_caps;
@@ -185,7 +187,14 @@ static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
         if (p->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
             ESP_LOGI(TAG, "paired with %s", (char *)p->auth_cmpl.device_name);
             phones_touch(p->auth_cmpl.bda);
-            send(ZL_PEER, p->auth_cmpl.device_name, strlen((char *)p->auth_cmpl.device_name));
+            if (s_connected && memcmp(p->auth_cmpl.bda, s_peer, sizeof(s_peer))) {
+                if (s_pair_until) {                 /* a new phone finished pairing: now, and only now, the old one goes */
+                    memcpy(s_next, p->auth_cmpl.bda, sizeof(s_next));
+                    s_next_at = esp_timer_get_time() + 5000000;      /* fallback; normally right after the disconnect */
+                    ESP_LOGI(TAG, "new phone takes over");
+                    esp_a2d_sink_disconnect(s_peer);
+                }
+            } else send(ZL_PEER, p->auth_cmpl.device_name, strlen((char *)p->auth_cmpl.device_name));
         } else {
             ESP_LOGW(TAG, "pairing failed (%d)", p->auth_cmpl.stat);
         }
@@ -343,6 +352,7 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
             phones_touch(s_peer);
             esp_bt_gap_read_remote_name(s_peer);
             s_pair_until = 0;                      /* a phone joined: close the window */
+            s_next_at = 0;
             ESP_LOGI(TAG, "phone connected");
             apply_scan_mode();
         } else if (p->conn_stat.state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
@@ -350,6 +360,7 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
             send(ZL_PEER, "", 0);
             send_audio();
             ESP_LOGI(TAG, "phone disconnected");
+            if (s_next_at) s_next_at = esp_timer_get_time() + 700000;    /* give the new phone a moment to come by itself */
             apply_scan_mode();
         }
         break;
@@ -549,7 +560,7 @@ static void on_frame(uint8_t type, const uint8_t *p, size_t n, void *ctx)
         uint16_t sec; if (n < 2) break;
         memcpy(&sec, p, 2);
         s_pair_until = sec ? esp_timer_get_time() + (int64_t)sec * 1000000 : 0;
-        if (sec && s_connected) esp_a2d_sink_disconnect(s_peer);   /* let the new phone in */
+        /* a connected phone stays and keeps playing; it goes only when a new one has paired (gap_cb) */
         if (sec) ESP_LOGI(TAG, "pairing open %u s", sec); else ESP_LOGI(TAG, "pairing closed");
         apply_scan_mode();
         break;
@@ -673,6 +684,10 @@ static void link_task(void *arg)
             }
         }
 #endif
+        if (s_next_at && esp_timer_get_time() > s_next_at) {         /* call the phone that has just paired */
+            s_next_at = 0;
+            if (!s_connected) { ESP_LOGI(TAG, "connecting to the new phone"); esp_a2d_sink_connect(s_next); }
+        }
         if (s_pair_until && esp_timer_get_time() > s_pair_until) {   /* window over */
             s_pair_until = 0;
             ESP_LOGI(TAG, "pairing window closed");

@@ -46,9 +46,9 @@ static const char *TAG = "spin";
 /* Sink ring: kept short (about 85 ms) so the library's timing corrections reach the speaker quickly. */
 #define RING_FRAMES 4096
 /* From the moment the audio task takes a block until it is heard: 6 DMA blocks of 5 ms queued
-   ahead of it, the block itself, and half the resampler's filter. Same on every box, so rooms stay
+   ahead of it, the block itself, the limiter's one block of look-ahead, and half the resampler's filter. Same on every box, so rooms stay
    in step with each other; the user's per-room delay in Music Assistant covers speaker distance. */
-#define OUT_LATENCY_US (35000)
+#define OUT_LATENCY_US (40000)
 
 static rs_ringf_t s_ring;
 static uint32_t s_out_rate = 48000;

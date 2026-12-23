@@ -57,6 +57,8 @@ static void on_key(key_event_t ev)
 }
 
 /* ---------------- LED user interface ---------------- */
+void ui_show_mics(uint32_t ms) { s_mic_until = esp_timer_get_time() + ms * 1000LL; }
+
 static void ui_task(void *arg)
 {
     int frame = 0, last_vol = -1;
@@ -281,6 +283,7 @@ void app_main(void)
     net_airplay_start();
     if (radioplay_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "radio player not started");
     if (dlna_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "DLNA player not started");
+    diag_init();
     ESP_ERROR_CHECK(sensors_init());
     mic_power(false);                                /* no voice pipeline yet: mics off */
     ESP_ERROR_CHECK(keys_init(on_key));

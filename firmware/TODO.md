@@ -1,0 +1,22 @@
+# Next batch of changes (collect first, then build together; Ivan, Dec 22)
+
+## Agreed (built Dec 22 in 0.11.0 / Bluetooth 0.1.6; each still to be confirmed on the real unit)
+1. Bluetooth: holding + keeps the current phone connected and playing; switch over only when a new phone has
+   finished pairing; if nobody pairs in 2 minutes nothing changes. (bt-receiver: ZL_PAIR drops s_peer today.)
+2. Amplifier sleeps after 5 minutes without sound (saves about 7 W per box) and wakes by itself when sound arrives
+   from any source: no lost start of the song, no pop. Room on/off and lights unaffected.
+3. Never clip the amplifier: full-scale digital asks for about 71 V peak but the 48 V supply gives about 47, so anything above
+   about -3.6 dBFS clips in the amplifier (loud passages, worst with an EQ bass boost). Cap the output from the measured
+   supply voltage and add a gentle limiter.
+
+## To verify on hardware
+- Heat: about 7 W at 48 V just being on (0.15 A); expected about 4 W (TI: 2.5 W power stage at 51 V, plus about 1.5 W for the
+  12 V rails) plus roughly 1 W for the processors. Volume hardly matters. Bench, plate held on with paste, both sides in air:
+  board sensor 55 C after 14 min, plate front "warm to hot". In a wall only the front cools.
+- When the unit is opened for the thermal pad: amplifier on 3 min without music, power off, touch the four coils
+  (L1-L4, SRP1038A-100M). Estimate: ripple 2.7 A pp, 0.3-0.5 W core loss each.
+- After the pad: repeat the heat test with the plate screwed on, in a real wall box, at least 1 hour.
+
+## Before the 30-unit order (hardware)
+- Find a lower-loss output coil for the same footprint (ferrite, or 15 uH + 680 nF, which TI also uses), check JLC stock, and prove it on one
+  prototype board first. Fallback: 36 V supply (recheck Cat5 current).

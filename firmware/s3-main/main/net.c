@@ -423,6 +423,13 @@ static void transport(zc_transport_t cmd, int32_t arg)
     zc_notify();
 }
 
+bool net_source_active(void)
+{
+    if (s_radio_on || s_ap_playing || s_sp_playing || dlna_playing() || spin_playing() || slim_playing()) return true;
+    bt_status_t b; btlink_get(&b);
+    return b.streaming;
+}
+
 static void get_state(zc_state_t *s)
 {
     power_reading_t p; power_read(&p);
@@ -440,7 +447,7 @@ static void get_state(zc_state_t *s)
     s->amp_state = amp_state_name(amp_state());
     s->has_sensors = se.lux_ok || se.sht_ok || se.radar_ok;
     s->lux = se.lux; s->temp_c = se.temp_c; s->rh = se.rh; s->presence = se.presence;
-    s->bt_connected = b.state == ZL_ST_CONNECTED || b.state == ZL_ST_STREAMING;
+    s->bt_connected = b.state == ZL_ST_CONNECTED || b.state == ZL_ST_STREAMING || (b.state == ZL_ST_PAIRING && b.peer[0]);
     s->bt_pairing = b.state == ZL_ST_PAIRING;
     strlcpy(s->bt_peer, b.peer, sizeof(s->bt_peer));
     strlcpy(s->bt_chip_fw, b.alive ? b.version : "not answering", sizeof(s->bt_chip_fw));

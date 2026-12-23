@@ -254,6 +254,10 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
     <div class="msg" id="u_msg"></div>
   </details>
   <details><summary>Details</summary><div class="kv" id="info" style="margin-top:10px"></div>
+    <h3 style="margin:18px 0 4px;font-size:15px">Test microphones</h3>
+    <p class="sub">Hold the − key on the box for 2 seconds so its microphone dot turns green, press Record, and speak for 5 seconds. The recording stays in the box and is wiped after a minute.</p>
+    <div class="btns"><button id="mt_rec">Record 5 seconds</button><button id="mt_l" disabled>Play left</button><button id="mt_r" disabled>Play right</button><button id="mt_b" disabled>Play both</button></div>
+    <div class="msg" id="mt_msg"></div>
     <div class="btns" style="margin-top:12px"><button id="reboot">Restart the box</button></div></details>
 </section>
 </div>
@@ -267,6 +271,31 @@ const api=async(p,body)=>{const o=body===undefined?{}:{method:'POST',headers:{'C
 const msg=(id,t,ok)=>{const e=$(id);e.textContent=t;e.className='msg '+(ok===undefined?'':ok?'ok':'bad')};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmtHz=f=>f>=1000?(f/1000)+'k':f;
+let mtA=null,mtBuf=null,mtSrc=null;
+function mtEnable(on){['mt_l','mt_r','mt_b'].forEach(i=>$(i).disabled=!on)}
+async function mtRecord(){
+  mtA=mtA||new (window.AudioContext||window.webkitAudioContext)();mtA.resume();mtEnable(false);$('mt_rec').disabled=true;
+  try{
+    const r=await fetch('/api/diag',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"record":"mics"}'});const j=await r.json();
+    if(!j.ok)throw new Error(j.error);
+    msg('mt_msg','Recording: speak now…');
+    let d;for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,500));d=await(await fetch('/api/diag')).json();if(d.state!=='recording')break}
+    if(d.state!=='ready')throw new Error('The recording failed. Are the microphones still on?');
+    mtBuf=await mtA.decodeAudioData(await(await fetch('/api/diag?wav=1')).arrayBuffer());
+    const diff=Math.abs(d.left_db-d.right_db);
+    msg('mt_msg',`Left ${d.left_db.toFixed(0)} dB, right ${d.right_db.toFixed(0)} dB. `+(Math.min(d.left_db,d.right_db)<-95?'One microphone hears nothing.':diff>8?'One side is much quieter: check its hole.':'Both sides hear about the same.'));
+    mtEnable(true);
+  }catch(e){msg('mt_msg',e.message,false)}
+  $('mt_rec').disabled=false;
+}
+function mtPlay(which){
+  if(!mtBuf)return;if(mtSrc)try{mtSrc.stop()}catch(e){}
+  const a=[0,1].map(c=>{const s=mtBuf.getChannelData(c),o=new Float32Array(s.length);let m=0;for(const v of s)m+=v;m/=s.length;for(let i=0;i<s.length;i++)o[i]=s[i]-m;return o});
+  const use=which==='b'?[0,1]:[which==='l'?0:1,which==='l'?0:1];let pk=1e-6;use.forEach(c=>{for(const v of a[c])pk=Math.max(pk,Math.abs(v))});
+  const out=mtA.createBuffer(2,mtBuf.length,mtBuf.sampleRate);use.forEach((c,i)=>{const d=out.getChannelData(i);for(let k=0;k<d.length;k++)d[k]=a[c][k]/pk*0.8});
+  mtSrc=mtA.createBufferSource();mtSrc.buffer=out;mtSrc.connect(mtA.destination);mtSrc.start();
+}
+$('mt_rec').onclick=mtRecord;$('mt_l').onclick=()=>mtPlay('l');$('mt_r').onclick=()=>mtPlay('r');$('mt_b').onclick=()=>mtPlay('b');
 function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
 async function loadSettings(){C=await api('/api/settings');drawSettings()}

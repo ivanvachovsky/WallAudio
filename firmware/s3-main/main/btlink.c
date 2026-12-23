@@ -354,6 +354,7 @@ esp_err_t btlink_init(const char *name, uint32_t rate, bt_event_cb_t cb)
 
 void btlink_get(bt_status_t *o)
 {
+    if (!s_lock) { memset(o, 0, sizeof(*o)); return; }      /* asked before the link is up */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *o = s_st;
     xSemaphoreGive(s_lock);

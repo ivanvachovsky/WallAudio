@@ -22,13 +22,14 @@ void      power_read(power_reading_t *out);
 bool      power_supply_ok(const power_reading_t *r);      /* 22 .. 51.5 V */
 
 /* amp.c — TPA3255 + PCM5102A mute/enable, fault supervision */
-typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY } amp_state_t;
+typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY, AMP_ASLEEP } amp_state_t;
 esp_err_t   amp_init(void);
 void        amp_request(bool on);        /* user wish; supervisor decides when it is safe */
 bool        amp_requested(void);          /* the room is switched on (one truth for keys, web page, MQTT) */
 amp_state_t amp_state(void);
 const char *amp_state_name(amp_state_t s);
 uint32_t    amp_fault_count(void);
+uint32_t    amp_warning_count(void);     /* times the chip signalled clipping or heat (CLIP_OTW) */
 bool        amp_otw_active(void);
 
 /* audio.c — I2S1 full duplex: DAC out, Bluetooth in; tone generator; volume */
@@ -49,6 +50,11 @@ void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, 
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
 void      audio_bt_raw(uint32_t out[8]);
+void      audio_set_ceiling(float full_scale);   /* highest output that does not clip the amplifier, 0..1 */
+typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_limit_t;
+void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
+void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
+bool      audio_capturing(void);
 void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
 /* leds.c — 28 WS2812B */
@@ -84,6 +90,7 @@ void      sensors_i2c_scan(void);
 /* mic.c — PDM microphones, level meter */
 esp_err_t mic_power(bool on);
 bool      mic_is_on(void);
+esp_err_t mic_record(int16_t *lr, size_t frames, float *l_dbfs, float *r_dbfs);   /* 16 kHz stereo */
 esp_err_t mic_measure(uint32_t ms, float *l_dbfs, float *r_dbfs);
 
 /* btlink.c — Bluetooth ESP32: link, state, flashing */
@@ -118,6 +125,11 @@ void        btlink_set_name(const char *name);   /* "Zumungo Kitchen" */
 void        net_start(void);
 uint32_t    net_audio_rate(void);
 void        net_volume_changed(void);
+bool        net_source_active(void);     /* a source is open (its sound may still be on the way) */
+
+/* diag.c — sound tests from the page */
+void        diag_init(void);
+void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */
 
 /* radioplay.c — decodes internet radio (MP3, AAC, HE-AAC) and plays it */
 esp_err_t   radioplay_init(uint32_t out_rate);
