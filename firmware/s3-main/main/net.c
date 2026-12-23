@@ -64,7 +64,8 @@ typedef struct { uint32_t magic, crashes; } boot_guard_t;
 static EXT_RAM_NOINIT_ATTR boot_guard_t s_guard;
 #define GUARD_MAGIC 0x5A475244
 
-static void guard_clear(TimerHandle_t t) { s_guard.crashes = 0; ESP_LOGI(TAG, "ran 3 minutes without a crash"); }
+/* on the esp_timer task (6 KB stack): a log line overflows the 2 KB FreeRTOS timer task and corrupts memory */
+static void guard_clear(void *arg) { s_guard.crashes = 0; ESP_LOGI(TAG, "ran 3 minutes without a crash"); }
 
 static volatile bool s_sp_allowed;      /* Spotify may start (not before the network wait, never in safe mode) */
 static void ap_start_task(void *arg)
@@ -75,7 +76,9 @@ static void ap_start_task(void *arg)
     if (s_guard.magic != GUARD_MAGIC || rr == ESP_RST_POWERON) { s_guard.magic = GUARD_MAGIC; s_guard.crashes = 0; }
     if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) s_guard.crashes++;
     else if (rr != ESP_RST_POWERON) s_guard.crashes = 0;
-    xTimerStart(xTimerCreate("guard", pdMS_TO_TICKS(180000), pdFALSE, NULL, guard_clear), 0);
+    static esp_timer_handle_t guard;
+    esp_timer_create_args_t ga = { .callback = guard_clear, .name = "guard" };
+    if (esp_timer_create(&ga, &guard) == ESP_OK) esp_timer_start_once(guard, 180LL * 1000000);
     if (s_guard.crashes >= 3) {
         ESP_LOGE(TAG, "safe mode: %lu crashes in a row, AirPlay and Spotify are not started", (unsigned long)s_guard.crashes);
         vTaskDelete(NULL);
