@@ -71,3 +71,7 @@
   Ivan's model: "Hey Zumungo" r2d, cutoff 0.88, for his own boxes only. Never publish it. Retraining: the setup on .36.
 - Works with the room off (the amplifier wakes for the answer only). The phrase is sent to the Hub, which lets one satellite answer.
 - Next: step 4, hearing the wake word over music (echo cancellation).
+
+## 0.13.1 - 0.13.3 (Dec 23)
+- "Hey Zumungo" confirmed on the unit: calls scored 0.73 to 0.92 against the model's 0.79. Limit adjustable on the page (40 to 99 %), with the last 8 calls shown.
+- The first three tries after loading the model failed; not reproduced (reloading and 16 minutes of running both kept working). Near misses are logged.

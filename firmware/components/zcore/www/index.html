@@ -222,7 +222,9 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
     <p class="sub" id="ww_info">…</p>
     <div id="ww_set">
       <div class="row"><label>Listen for it</label><div class="grow"><select id="ww_on"><option value="1">On</option><option value="0">Off</option></select></div></div>
-      <div class="row"><label>Sensitivity</label><div class="grow"><select id="ww_sens"><option value="0">Low: fewer false alarms</option><option value="1">Medium</option><option value="2">High: hears you more easily</option></select></div></div>
+      <div class="row"><label>Limit</label><div class="grow"><input type="range" id="ww_lim" min="40" max="99" step="1"></div><div id="ww_limv" style="min-width:44px;text-align:right"></div></div>
+      <p class="sub">A call counts when its match reaches the limit. Lower: hears you more easily, but wakes by mistake more often. <span id="ww_own"></span></p>
+      <p class="sub" id="ww_last"></p>
       <div class="row"><label>Chime</label><div class="grow"><select id="ww_chime"><option value="1">On</option><option value="0">Off</option></select></div></div>
     </div>
     <details><summary>Load a wake word</summary>
@@ -365,12 +367,16 @@ let WW=null;
 async function wwPoll(){
   try{const r=await fetch('/api/wakeword');if(r.status===404)return;WW=await r.json()}catch(e){setTimeout(wwPoll,5000);return}
   $('ww').classList.remove('hide');$('ww_set').classList.toggle('hide',!WW.loaded);
-  $('ww_info').textContent=!WW.loaded?'No wake word is loaded. '+(WW.error&&WW.error!=='no wake word loaded'?'('+WW.error+')':''):!WW.on?`\u201c${WW.phrase}\u201d is switched off.`:!WW.mic_on?`\u201c${WW.phrase}\u201d works once the microphones are on.`:`Say \u201c${WW.phrase}\u201d, then your request. Heard ${WW.count} time${WW.count===1?'':'s'}. Best match in the last 10 seconds: ${Math.round(WW.score*100)} %, needs ${Math.round(WW.cutoff*100)} %.`;
-  if(!$('ww_set').contains(document.activeElement)){$('ww_on').value=WW.on?1:0;$('ww_sens').value=WW.sens;$('ww_chime').value=WW.chime?1:0}
+  $('ww_info').textContent=!WW.loaded?'No wake word is loaded. '+(WW.error&&WW.error!=='no wake word loaded'?'('+WW.error+')':''):!WW.on?`\u201c${WW.phrase}\u201d is switched off.`:!WW.mic_on?`\u201c${WW.phrase}\u201d works once the microphones are on.`:`Say \u201c${WW.phrase}\u201d, then your request. Heard ${WW.count} time${WW.count===1?'':'s'}.`;
+  const lim=Math.round(WW.cutoff*100);
+  $('ww_last').innerHTML=WW.last&&WW.last.length?'Your last calls: '+WW.last.map(p=>`<b style="color:${p>=lim?'#3ecf8e':'#ff6b6b'}">${p} %</b>`).join(', ')+' (newest first; red = missed).':'';
+  $('ww_own').innerHTML=WW.limit&&WW.limit!==WW.model_limit?`<a href="#" id="ww_reset">Back to ${WW.model_limit} %, the wake word\u2019s own value</a>`:`${WW.model_limit} % is the wake word\u2019s own value.`;if($('ww_reset'))$('ww_reset').onclick=e=>{e.preventDefault();wwSave({limit:0})};
+  if(!$('ww_set').contains(document.activeElement)){$('ww_on').value=WW.on?1:0;$('ww_lim').value=lim;$('ww_limv').textContent=lim+' %';$('ww_chime').value=WW.chime?1:0}
   setTimeout(wwPoll,document.hidden?10000:1500);
 }
-async function wwSave(){try{const r=await fetch('/api/wakeword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:$('ww_on').value==='1',sens:+$('ww_sens').value,chime:$('ww_chime').value==='1'})});const j=await r.json();msg('ww_msg',j.ok?'Saved.':j.error,j.ok)}catch(e){msg('ww_msg',e.message,false)}}
-['ww_on','ww_sens','ww_chime'].forEach(i=>$(i).onchange=wwSave);
+async function wwSave(o){try{const r=await fetch('/api/wakeword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});const j=await r.json();msg('ww_msg',j.ok?'Saved.':j.error,j.ok)}catch(e){msg('ww_msg',e.message,false)}}
+$('ww_on').onchange=e=>wwSave({on:e.target.value==='1'});$('ww_chime').onchange=e=>wwSave({chime:e.target.value==='1'});
+$('ww_lim').oninput=e=>$('ww_limv').textContent=e.target.value+' %';$('ww_lim').onchange=e=>{wwSave({limit:+e.target.value});e.target.blur()};
 /* one file for the box (wake.c): "ZWW1", two lengths, CRC-32, description and model, each padded to 16 bytes */
 function wwPack(json,model){
   const pad=n=>(n+15)&~15,a=new Uint8Array(16+pad(json.length)+pad(model.length)),d=new DataView(a.buffer);

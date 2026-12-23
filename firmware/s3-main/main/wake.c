@@ -3,7 +3,7 @@
  * The model is not part of the firmware: it is loaded once per box from the page into the "model" partition
  *   "ZWW1", length of the description, length of the model, CRC-32 of both (each padded to 16 bytes)
  *   description (microWakeWord JSON), model (.tflite)
- *   GET /api/wakeword   state;  POST {"on":true,"sens":0..2,"chime":true};  POST /api/wakeword/model   the file above
+ *   GET /api/wakeword   state;  POST {"on":true,"limit":0 or 40..99,"chime":true} (0 = the model's own);  POST /api/wakeword/model   the file above
  */
 #include <string.h>
 #include <stdlib.h>
@@ -35,7 +35,8 @@ static ww_t *s_w;
 static uint8_t *s_arena;
 static char s_phrase[48], s_err[64] = "no wake word loaded";
 static float s_cut = 0.9f;
-static uint8_t s_on = 1, s_sens = 1, s_chime = 1;
+static uint8_t s_on = 1, s_limit = 0, s_chime = 1;       /* s_limit: percent, 0 = as the model says */
+static uint8_t s_hist[8], s_hist_n;                      /* last calls and near misses, percent, newest first */
 static SemaphoreHandle_t s_lock;                      /* s_w and the partition */
 static volatile float s_score;                        /* best result of the last seconds, for the page */
 static volatile uint32_t s_count, s_us, s_late;
@@ -44,7 +45,13 @@ static volatile float s_level = -120;                 /* loudness of what the de
 void *ww_ext_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 void *ww_ext_calloc(size_t a, size_t b) { return heap_caps_calloc(a, b, MALLOC_CAP_SPIRAM); }
 
-static float cutoff(void) { return s_sens == 0 ? 1.0f - (1.0f - s_cut) * 0.5f : s_sens == 2 ? s_cut - 0.15f : s_cut; }
+static float cutoff(void) { return s_limit ? s_limit / 100.0f : s_cut; }
+static void remember(float p)
+{
+    memmove(s_hist + 1, s_hist, sizeof(s_hist) - 1);
+    s_hist[0] = (uint8_t)(p * 100 + 0.5f);
+    if (s_hist_n < sizeof(s_hist)) s_hist_n++;
+}
 
 static void unload(void)
 {
@@ -119,9 +126,10 @@ static void wake_task(void *arg)
         if (p >= s_score || now - best_at > 10000000) { s_score = p; best_at = now; }
         /* near misses go to the log: the only way to see later why a call was not heard */
         if (p > 0.08f && p > near) { near = p; near_at = now; }
-        if (near > 0 && now - near_at > 1000000) { ESP_LOGI(TAG, "almost: %.2f of %.2f, sound peak %.0f dB", near, cutoff(), s_level); near = 0; }
+        if (near > 0 && now - near_at > 1000000) { if (near > 0.25f) remember(near); ESP_LOGI(TAG, "almost: %.2f of %.2f, sound peak %.0f dB", near, cutoff(), s_level); near = 0; }
         if (p > cutoff() && now > quiet_until) {
             near = 0;
+            remember(p);
             quiet_until = now + 2000000;
             s_count++;
             ESP_LOGI(TAG, "\"%s\" heard (%.2f)", s_phrase, p);
@@ -146,7 +154,9 @@ static esp_err_t h_get(httpd_req_t *r)
     cJSON_AddBoolToObject(j, "loaded", s_w != NULL);
     cJSON_AddStringToObject(j, "phrase", s_w ? s_phrase : "");
     cJSON_AddStringToObject(j, "error", s_err);
-    cJSON_AddBoolToObject(j, "on", s_on); cJSON_AddNumberToObject(j, "sens", s_sens); cJSON_AddBoolToObject(j, "chime", s_chime);
+    cJSON_AddBoolToObject(j, "on", s_on); cJSON_AddNumberToObject(j, "limit", s_limit); cJSON_AddNumberToObject(j, "model_limit", (int)(s_cut * 100 + 0.5f));
+    cJSON *hi = cJSON_AddArrayToObject(j, "last"); for (int i = 0; i < s_hist_n; i++) cJSON_AddItemToArray(hi, cJSON_CreateNumber(s_hist[i]));
+    cJSON_AddBoolToObject(j, "chime", s_chime);
     cJSON_AddBoolToObject(j, "mic_on", mic_is_on());
     cJSON_AddNumberToObject(j, "cutoff", (int)(cutoff() * 1000) / 1000.0); cJSON_AddNumberToObject(j, "score", (int)(s_score * 1000) / 1000.0);
     cJSON_AddNumberToObject(j, "count", s_count); cJSON_AddNumberToObject(j, "step_us", s_us); cJSON_AddNumberToObject(j, "lost", mic_wake_lost()); cJSON_AddNumberToObject(j, "level_db", (int)s_level);
@@ -162,7 +172,7 @@ static esp_err_t h_post(httpd_req_t *r)
     cJSON *j = n > 0 ? cJSON_Parse(b) : NULL, *v;
     if (!j) return reply(r, "bad request");
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "on"))) s_on = cJSON_IsTrue(v);
-    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "sens")) && v->valueint >= 0 && v->valueint <= 2) s_sens = v->valueint;
+    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "limit")) && (!v->valueint || (v->valueint >= 40 && v->valueint <= 99))) s_limit = v->valueint;
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "chime"))) s_chime = cJSON_IsTrue(v);
     if (cJSON_IsTrue(cJSON_GetObjectItem(j, "rewrite")) && s_map) {   /* self-test: write the same model again and load it, as an upload does */
         hdr_t h; memcpy(&h, s_map, sizeof(h));
@@ -183,7 +193,7 @@ static esp_err_t h_post(httpd_req_t *r)
     }
     cJSON_Delete(j);
     nvs_handle_t h;
-    if (nvs_open("zamp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "wwon", s_on); nvs_set_u8(h, "wwsens", s_sens); nvs_set_u8(h, "wwchime", s_chime); nvs_commit(h); nvs_close(h); }
+    if (nvs_open("zamp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "wwon", s_on); nvs_set_u8(h, "wwlimit", s_limit); nvs_set_u8(h, "wwchime", s_chime); nvs_commit(h); nvs_close(h); }
     return reply(r, NULL);
 }
 static esp_err_t h_model(httpd_req_t *r)
@@ -215,7 +225,7 @@ static esp_err_t h_model(httpd_req_t *r)
         at += have; have = 0;
     }
     if (!err && esp_partition_write(s_part, 0, &h, sizeof(h)) != ESP_OK) err = "Cannot write.";
-    if (opened) load();
+    if (opened) { load(); s_hist_n = 0; }
     xSemaphoreGive(s_lock);
     free(b);
     if (!err && !s_w) err = s_err;
@@ -272,7 +282,7 @@ esp_err_t wake_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     nvs_handle_t h;
-    if (nvs_open("zamp", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "wwon", &s_on); nvs_get_u8(h, "wwsens", &s_sens); nvs_get_u8(h, "wwchime", &s_chime); nvs_close(h); }
+    if (nvs_open("zamp", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "wwon", &s_on); nvs_get_u8(h, "wwlimit", &s_limit); nvs_get_u8(h, "wwchime", &s_chime); nvs_close(h); }
     s_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
     load();
     xTaskCreate(reg_task, "wakereg", 2560, NULL, 3, NULL);
