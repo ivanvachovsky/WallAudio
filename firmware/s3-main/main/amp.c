@@ -32,18 +32,20 @@ static void outputs(bool on)
 static void supervisor(void *arg)
 {
     bool was_on = false;
+    int low = 0;                                     /* readings in a row with the supply out of range */
     for (;;) {
         power_reading_t p;
         power_read(&p);
         int64_t now = esp_timer_get_time();
         bool fault = gpio_get_level(PIN_AMP_FAULT) == 0;
         amp_state_t st = s_state;
+        low = power_supply_ok(&p) ? 0 : low + 1;
 
         if (!s_wish) {
             st = AMP_OFF;
         } else if (st == AMP_FAULT_LOCKED) {
             /* stays locked until switched off, even through a supply dip */
-        } else if (!power_supply_ok(&p)) {
+        } else if (low && (!was_on || low >= 2 || p.pvdd_v > 53.0f)) {   /* playing: one odd reading does not cut the music */
             st = AMP_NO_SUPPLY;
         } else if (was_on && fault) {
             s_faults++;
