@@ -425,7 +425,7 @@ static void transport(zc_transport_t cmd, int32_t arg)
 
 bool net_source_active(void)
 {
-    if (diag_playing() || s_radio_on || s_ap_playing || s_sp_playing || dlna_playing() || spin_playing() || slim_playing()) return true;
+    if (diag_playing() || voice_active() || s_radio_on || s_ap_playing || s_sp_playing || dlna_playing() || spin_playing() || slim_playing()) return true;
     bt_status_t b; btlink_get(&b);
     return b.streaming;
 }
@@ -474,6 +474,24 @@ void net_volume_changed(void)
     esp_timer_stop(s_save_vol);
     esp_timer_start_once(s_save_vol, 5LL * 1000000);    /* flash is written once the knob stops */
     zc_notify();
+}
+
+static esp_timer_handle_t s_mic_timer;
+static void save_mic_cb(void *arg)
+{
+    nvs_handle_t h;
+    if (nvs_open("zamp", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_u8(h, "mic", mic_is_on()) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+void net_save_mic(void) { esp_timer_stop(s_mic_timer); esp_timer_start_once(s_mic_timer, 1000000); }
+bool net_mic_saved(void)
+{
+    nvs_handle_t h; uint8_t v = 0;
+    if (nvs_open("zamp", NVS_READONLY, &h) != ESP_OK) return false;
+    nvs_get_u8(h, "mic", &v);
+    nvs_close(h);
+    return v;
 }
 
 static esp_timer_handle_t s_eq_timer;
@@ -575,6 +593,8 @@ void net_start(void)
     esp_timer_create(&a, &s_save_vol);
     esp_timer_create_args_t q = { .callback = eq_step_cb, .name = "eqstep" };
     esp_timer_create(&q, &s_eq_timer);
+    esp_timer_create_args_t m = { .callback = save_mic_cb, .name = "savemic" };
+    esp_timer_create(&m, &s_mic_timer);
     esp_timer_create_args_t r = { .callback = do_restart, .name = "restart" };
     esp_timer_create(&r, &s_restart);
     zc_start(&s_pf, "Streamer-Amp Rev C");

@@ -7,9 +7,11 @@
 #include <string.h>
 #include "zamp.h"
 #include "board.h"
+#include "micdsp.h"
 #include "driver/i2s_pdm.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 
@@ -95,4 +97,51 @@ esp_err_t mic_measure(uint32_t ms, float *l_db, float *r_db)
     *l_db = vl > 0 ? 10.0f * log10f(vl / (32768.0 * 32768.0)) : -120.0f;
     *r_db = vr > 0 ? 10.0f * log10f(vr / (32768.0 * 32768.0)) : -120.0f;
     return ESP_OK;
+}
+
+/* ---------- live voice signal ---------- */
+#define LIVE_N 16384                                     /* 1 s */
+static int16_t *s_live;
+static volatile uint32_t s_lh, s_lt;                     /* written by the microphone task / by the reader */
+static volatile bool s_want;
+static TaskHandle_t s_live_task;
+
+static void live_task(void *arg)
+{
+    static micdsp_t d;
+    int16_t in[320], out[160];
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!s_want || !s_on || mic_open() != ESP_OK) continue;
+        size_t got;
+        for (int i = 0; i < 40 && i2s_channel_read(s_rx, in, sizeof(in), &got, 0) == ESP_OK && got; i++) { }    /* old sound */
+        micdsp_init(&d);
+        while (s_want && s_on) {
+            if (i2s_channel_read(s_rx, in, sizeof(in), &got, pdMS_TO_TICKS(200)) != ESP_OK || got != sizeof(in)) continue;
+            micdsp_run(&d, in, out, 160);
+            if (s_lh - s_lt > LIVE_N - 160) continue;    /* nobody reads: drop */
+            for (int i = 0; i < 160; i++) s_live[(s_lh + i) & (LIVE_N - 1)] = out[i];
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            s_lh += 160;
+        }
+    }
+}
+
+void mic_stream(bool on)
+{
+    if (!s_live) s_live = heap_caps_malloc(LIVE_N * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_live) return;
+    if (!s_live_task && xTaskCreatePinnedToCoreWithCaps(live_task, "miclive", 5120, NULL, 6, &s_live_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) return;
+    s_want = on;
+    if (on) { s_lt = s_lh; xTaskNotifyGive(s_live_task); }
+}
+
+int mic_stream_read(int16_t *o, int max)
+{
+    int n = s_lh - s_lt;
+    if (!s_want || !s_on || n < max) return 0;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    for (int i = 0; i < max; i++) o[i] = s_live[(s_lt + i) & (LIVE_N - 1)];
+    s_lt += max;
+    return max;
 }

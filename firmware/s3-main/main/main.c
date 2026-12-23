@@ -41,7 +41,7 @@ static void on_key(key_event_t ev)
     case KEY_DN_TAP: audio_set_volume(v - 5); s_bar_until = esp_timer_get_time() + 3000000; break;
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
     case KEY_UP_HOLD: btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
-    case KEY_DN_HOLD: mic_power(!mic_is_on()); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = esp_timer_get_time() + 3000000; break;
+    case KEY_DN_HOLD: mic_power(!mic_is_on()); if (!mic_is_on()) voice_stop(); net_save_mic(); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = esp_timer_get_time() + 3000000; break;
     case KEY_UP_REPEAT: net_eq_step(1); return;
     case KEY_DN_REPEAT: net_eq_step(-1); return;
     case KEY_BOTH_HOLD:
@@ -116,6 +116,14 @@ static void ui_task(void *arg)
         } else if (now < s_mic_until) {              /* otherwise the line stays dark (chosen Dec 22) */
             uint8_t g = mic_is_on() ? 0 : 60, b = mic_is_on() ? 60 : 0;   /* blue listening, green muted */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, g, b);
+        } else if (voice_light()) {
+            const int vl = voice_light();                /* listening: blue; thinking: blue breathing; answering: soft blue; failed: amber blinking */
+            const float br = 0.5f + 0.5f * sinf((now % 100000000) * 6e-6f);
+            const int b = vl == 1 ? 255 : vl == 2 ? (int)(40 + 215 * br) : 110;
+            for (int i = 0; i < LED_LINE_N; i++) {
+                if (vl == 4) { if (blink) leds_set(LED_LINE0 + i, 255, 100, 0); }
+                else leds_set(LED_LINE0 + i, 0, b / 6, b);
+            }
         } else if (moving) {                         /* music styles; the line is wired right to left */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + LED_LINE_N - 1 - i, line[i][0], line[i][1], line[i][2]);
         }
@@ -318,7 +326,8 @@ void app_main(void)
     if (dlna_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "DLNA player not started");
     diag_init();
     ESP_ERROR_CHECK(sensors_init());
-    mic_power(false);                                /* no voice pipeline yet: mics off */
+    mic_power(net_mic_saved());                      /* as the key left them; off until it was used */
+    if (voice_init() != ESP_OK) ESP_LOGE(TAG, "voice not started");
     ESP_ERROR_CHECK(keys_init(on_key));
     ESP_ERROR_CHECK(btlink_init(ROOM_NAME, net_audio_rate(), on_bt_change));
     xTaskCreatePinnedToCore(ui_task, "ui", 4096, NULL, 4, NULL, 0);

@@ -49,3 +49,10 @@
 - Equalizer key scrolling confirmed on the unit (log: 6 presets, about 2.2 s apart).
 - Microphone test plays the recording on the box's own speakers (or in the browser), with a waveform and a moving line. Before, it only played on the
   computer showing the page. First recordings: both sides about -60 dB with speech, matched within 1 dB, correlation 0.90.
+
+## 0.12.0 (Dec 23): voice step 2, talk through the box
+- Spec approved by Ivan Dec 23. The box is an ESPHome-style voice satellite (TCP 6053, _esphomelib mDNS); the Hub connects to it. Talk button on the page.
+  Microphones only if the key switched them on; that setting now survives a restart. Files: voice_core.c (portable), voice.c, micdsp.c.
+- Tests: tests/voice_test.py runs voice_core.c against aioesphomeapi (the Hub's own library): 23 checks. tests/micdsp_test.c.
+- Not encrypted yet: voice goes in the clear inside the home network. Before selling: ESPHome noise encryption (libsodium is already in third_party).
+- Next: step 3 wake word on the box (microWakeWord, model partition), step 4 listening over music (echo cancellation).

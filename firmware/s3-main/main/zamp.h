@@ -56,6 +56,8 @@ typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_
 void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
 void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
 bool      audio_capturing(void);
+void      audio_set_voice(audio_src_fn fn);       /* the assistant's answer: over the music, not turned down with it */
+void      audio_duck(float gain);                 /* turns the music down (1 = normal), smoothly */
 void      audio_solo(size_t (*fn)(float *lr, size_t frames));   /* only this source is heard; NULL ends it */
 void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
@@ -95,6 +97,8 @@ void      sensors_i2c_scan(void);
 esp_err_t mic_power(bool on);
 bool      mic_is_on(void);
 esp_err_t mic_record(int16_t *lr, size_t frames, float *l_dbfs, float *r_dbfs);   /* 16 kHz stereo */
+void      mic_stream(bool on);                    /* live voice signal: 16 kHz mono, cleaned (micdsp.c) */
+int       mic_stream_read(int16_t *mono, int max);   /* does not wait */
 esp_err_t mic_measure(uint32_t ms, float *l_dbfs, float *r_dbfs);
 
 /* btlink.c — Bluetooth ESP32: link, state, flashing */
@@ -133,6 +137,16 @@ bool        net_source_active(void);     /* a source is open (its sound may stil
 
 /* diag.c — sound tests from the page */
 void        diag_init(void);
+void        net_save_mic(void);          /* remembers whether the microphones are on */
+bool        net_mic_saved(void);
+
+/* voice.c: talking to the home server's assistant */
+esp_err_t   voice_init(void);
+bool        voice_active(void);
+void        voice_stop(void);
+int         voice_light(void);           /* 0 nothing, 1 listening, 2 thinking, 3 speaking, 4 failed */
+
+bool        diag_busy(void);             /* recording or playing */
 bool        diag_playing(void);          /* a microphone recording is on the speakers */
 void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */
 void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */

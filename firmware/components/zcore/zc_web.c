@@ -590,7 +590,7 @@ void zc_web_start(void)
 {
     httpd_handle_t srv = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 48;
+    cfg.max_uri_handlers = 52;
     cfg.uri_match_fn = httpd_uri_match_wildcard;      /* /upnp/... for DLNA */
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;

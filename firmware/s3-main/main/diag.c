@@ -68,6 +68,7 @@ static size_t play_src(float *out, size_t frames)
 }
 
 bool diag_playing(void) { return s_play; }
+bool diag_busy(void) { return s_play || s_state == D_RECORDING; }
 
 static void play_stop(void)
 {
@@ -204,6 +205,7 @@ static esp_err_t h_post(httpd_req_t *r)
     char b[96] = "";
     int n = r->content_len < sizeof(b) ? httpd_req_recv(r, b, sizeof(b) - 1) : -1;
     if (n <= 0) return bad(r, "400 Bad Request", "bad request");
+    if (voice_active() && !strstr(b, "\"output\"")) return bad(r, "409 Conflict", "The assistant is using the microphones.");
     if (strstr(b, "\"play\"")) return play(r, b);
     bool mics = strstr(b, "\"mics\"") != NULL;
     if (!mics && !strstr(b, "\"output\"")) return bad(r, "400 Bad Request", "record: mics or output");

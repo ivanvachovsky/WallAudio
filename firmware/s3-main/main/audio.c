@@ -40,6 +40,8 @@ static volatile uint32_t s_lim_ms;
 static int32_t *volatile s_cap;             /* diagnostics: copy of what goes to the DAC */
 static volatile size_t s_cap_n, s_cap_at;
 static size_t (*volatile s_solo)(float *, size_t);
+static volatile audio_src_fn s_voice;
+static volatile float s_duck = 1.0f;
 #define MAX_SRC 8
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
@@ -96,7 +98,7 @@ static void audio_task(void *arg)
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     float lv_sq[2] = { 0, 0 }, lv_pk[2] = { 0, 0 };
-    float bal_l = 1.0f, bal_r = 1.0f;
+    float bal_l = 1.0f, bal_r = 1.0f, duck = 1.0f;
     for (;;) {
         size_t got = 0;
         if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
@@ -134,6 +136,10 @@ static void audio_task(void *arg)
             else { for (size_t i = 0; i < n * 2; i++) net[i] += tmp[i]; if (n > net_n) { for (size_t i = net_n * 2; i < n * 2; i++) net[i] = tmp[i]; net_n = n; } }
         }
         if (solo) net_n = solo(net, frames);
+        audio_src_fn vf = s_voice;
+        const size_t vn = vf ? vf(tmp, frames) : 0;
+        /* down in about 0.1 s, back up in about 0.6 s */
+        const float dg = s_duck, duck_to = duck + (dg - duck) * (dg < duck ? 0.12f : 0.02f), dk_step = (duck_to - duck) / frames;
         for (size_t i = 0; i < frames; i++) {
             float l = 0, r = 0;
             if (bt) {
@@ -143,6 +149,9 @@ static void audio_task(void *arg)
                 if (a > bt_pk) bt_pk = a;
             }
             if (i < net_n) { l += net[2 * i]; r += net[2 * i + 1]; }
+            duck += dk_step;
+            l *= duck; r *= duck;
+            if (i < vn) { l += tmp[2 * i]; r += tmp[2 * i + 1]; }
             if (tone_amp > 0) {
                 float s = tone_amp * sinf(phase);
                 phase += dphi;
@@ -174,6 +183,7 @@ static void audio_task(void *arg)
               s_cap_at = at + n;
           } }
         gain = target; bal_l = bl_t; bal_r = br_t;
+        duck = fabsf(dg - duck_to) < 1e-4f ? dg : duck_to;
         size_t wr;
         i2s_channel_write(s_tx, tx, frames * 2 * sizeof(int32_t), &wr, pdMS_TO_TICKS(100));
         if (++pk_blocks >= 100 / BLOCK_MS) {
@@ -260,6 +270,8 @@ void audio_capture(int32_t *lr, size_t frames)
     s_cap_at = 0; s_cap_n = frames;
     s_cap = lr;
 }
+void audio_set_voice(audio_src_fn fn) { s_voice = fn; }
+void audio_duck(float g) { s_duck = g; }
 void audio_solo(size_t (*fn)(float *, size_t)) { s_solo = fn; }
 bool audio_capturing(void) { return s_cap && s_cap_at < s_cap_n; }
 void audio_bt_raw(uint32_t out[8]) { memcpy(out, s_bt_raw, sizeof(s_bt_raw)); }

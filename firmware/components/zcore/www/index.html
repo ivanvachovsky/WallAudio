@@ -211,6 +211,14 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <div class="btns" style="margin-top:10px"><button id="pair">Pair a new phone (2 min)</button></div>
 </section>
 
+<section id="voice" class="hide">
+  <h2>Voice</h2>
+  <div class="sub" id="vc_hub">…</div>
+  <div class="btns" style="margin-top:10px"><button id="vc_talk">Talk</button></div>
+  <div class="msg" id="vc_msg"></div>
+  <div class="kv" id="vc_text" style="margin-top:8px"></div>
+</section>
+
 <section>
   <h2>Lights</h2>
   <div class="row"><label>Style</label><div class="grow"><select id="light">
@@ -324,6 +332,21 @@ function mtPlay(which){
   msg('mt_msg','Playing the '+mtName[which]+' on this phone or computer…');mtFollow(++mtRun,which,performance.now());
 }
 $('mt_rec').onclick=mtRecord;$('mt_l').onclick=()=>mtPlay('l');$('mt_r').onclick=()=>mtPlay('r');$('mt_b').onclick=()=>mtPlay('b');
+let vcFast=0,vcMiss=false,V={state:'idle'};
+const VCS={idle:'',listening:'Listening: speak to the box now…',thinking:'Thinking…',speaking:'Answering…'};
+async function vcPoll(){
+  clearTimeout(vcFast);if(vcMiss)return;
+  try{const r=await fetch('/api/voice');if(r.status===404){vcMiss=true;return}V=await r.json()}catch(e){vcFast=setTimeout(vcPoll,3000);return}
+  $('voice').classList.remove('hide');const act=['listening','thinking','speaking'].includes(V.state);
+  $('vc_hub').textContent=!V.hub?'The Hub is not connected yet. Add this box in the Hub: Settings, Devices, ESPHome.':!V.mic_on?'Ready, but the microphones are off. Hold the \u2212 key on the box for 2 seconds.':'Ready. Press Talk, then speak to the box, not to this phone.';
+  $('vc_talk').textContent=act?'Stop':'Talk';$('vc_talk').disabled=!act&&(!V.hub||!V.mic_on);$('vc_talk').classList.toggle('on',act);
+  if(V.state==='error')msg('vc_msg',V.error,false);else msg('vc_msg',VCS[V.state]||'');
+  $('vc_text').innerHTML=(V.heard?`<span>You said</span><span>${esc(V.heard)}</span>`:'')+(V.answer?`<span>Answer</span><span>${esc(V.answer)}</span>`:'');
+  vcFast=setTimeout(vcPoll,document.hidden?10000:act?300:2000);
+}
+$('vc_talk').onclick=async()=>{const act=$('vc_talk').textContent==='Stop';
+  try{const r=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:act?'{"stop":true}':'{"talk":true}'});const j=await r.json();if(!j.ok)throw new Error(j.error);setTimeout(vcPoll,150)}catch(e){msg('vc_msg',e.message,false)}};
+setTimeout(vcPoll,500);
 function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
 async function loadSettings(){C=await api('/api/settings');drawSettings()}
