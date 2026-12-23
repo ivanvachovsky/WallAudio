@@ -25,6 +25,7 @@ bool      power_supply_ok(const power_reading_t *r);      /* 22 .. 51.5 V */
 typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY } amp_state_t;
 esp_err_t   amp_init(void);
 void        amp_request(bool on);        /* user wish; supervisor decides when it is safe */
+bool        amp_requested(void);          /* the room is switched on (one truth for keys, web page, MQTT) */
 amp_state_t amp_state(void);
 const char *amp_state_name(amp_state_t s);
 uint32_t    amp_fault_count(void);

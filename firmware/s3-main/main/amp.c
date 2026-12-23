@@ -93,6 +93,7 @@ esp_err_t amp_init(void)
 }
 
 void amp_request(bool on) { s_wish = on; }
+bool amp_requested(void) { return s_wish; }
 amp_state_t amp_state(void) { return s_state; }
 uint32_t amp_fault_count(void) { return s_faults; }
 bool amp_otw_active(void) { return gpio_get_level(PIN_AMP_OTW) == 0; }

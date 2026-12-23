@@ -29,7 +29,7 @@ static const char *TAG = "main";
 #define ROOM_NAME "Zumungo Streamer"
 
 static int64_t s_bar_until;        /* show the volume bar until this time */
-static bool s_room_on = true;
+static int64_t s_mic_until;        /* show the microphone colour until this time */
 
 /* ---------------- keys ---------------- */
 static void on_key(key_event_t ev)
@@ -40,12 +40,11 @@ static void on_key(key_event_t ev)
     case KEY_DN_TAP: audio_set_volume(v - 5); s_bar_until = esp_timer_get_time() + 3000000; break;
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
     case KEY_UP_HOLD: btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
-    case KEY_DN_HOLD: mic_power(!mic_is_on()); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); break;
+    case KEY_DN_HOLD: mic_power(!mic_is_on()); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = esp_timer_get_time() + 3000000; break;
     case KEY_BOTH_HOLD:
-        s_room_on = !s_room_on;
-        amp_request(s_room_on);
-        if (!s_room_on) { btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop(); }
-        ESP_LOGI(TAG, "room %s", s_room_on ? "on" : "off");
+        amp_request(!amp_requested());
+        if (!amp_requested()) { btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop(); }
+        ESP_LOGI(TAG, "room %s (keys)", amp_requested() ? "on" : "off");
         break;
     default: break;
     }
@@ -60,9 +59,13 @@ static void on_key(key_event_t ev)
 /* ---------------- LED user interface ---------------- */
 static void ui_task(void *arg)
 {
-    int frame = 0;
+    int frame = 0, last_vol = -1;
     for (;;) {
         int64_t now = esp_timer_get_time();
+        bool room = amp_requested();
+        int vol = audio_get_volume();               /* changed from anywhere (page, phone, server): show it too */
+        if (last_vol >= 0 && vol != last_vol && room) s_bar_until = now + 3000000;
+        last_vol = vol;
         bt_status_t bt; btlink_get(&bt);
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
@@ -76,14 +79,14 @@ static void ui_task(void *arg)
         } else if (bt.state == ZL_ST_PAIRING) {
             if (blink) for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, 40, 255);
         } else if (now < s_bar_until) {
-            leds_bar(audio_get_volume(), 255, 255, 255);
-        } else if (s_room_on) {
-            uint8_t g = mic_is_on() ? 0 : 60, b = mic_is_on() ? 60 : 0;   /* idle: blue listening, green muted */
+            leds_bar(vol, 255, 255, 255);
+        } else if (now < s_mic_until) {              /* otherwise the line stays dark (chosen Dec 22) */
+            uint8_t g = mic_is_on() ? 0 : 60, b = mic_is_on() ? 60 : 0;   /* blue listening, green muted */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, g, b);
         }
         /* key halos: blue when the room is on, yellow while muted */
         uint8_t hr = 0, hg = 0, hb = 0;
-        if (s_room_on) { if (audio_get_mute()) { hr = 255; hg = 160; } else hb = 255; }
+        if (room) { if (audio_get_mute()) { hr = 255; hg = 160; } else hb = 255; }
         for (int i = 0; i < 2; i++) { leds_set(LED_HALO_UP0 + i, hr, hg, hb); leds_set(LED_HALO_DN0 + i, hr, hg, hb); }
         /* status dots */
         if (bt.state == ZL_ST_PAIRING) { if (blink) leds_set(LED_ST_BT, 0, 0, 255); }
@@ -132,8 +135,7 @@ static int cmd_status(int argc, char **argv)
 static int cmd_amp(int argc, char **argv)
 {
     if (argc < 2) { printf("amp on|off\n"); return 1; }
-    s_room_on = strcmp(argv[1], "on") == 0;
-    amp_request(s_room_on);
+    amp_request(strcmp(argv[1], "on") == 0);
     return 0;
 }
 

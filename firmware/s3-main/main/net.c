@@ -24,7 +24,6 @@
 
 static const char *TAG = "net";
 static uint32_t s_rate_at_boot;
-static bool s_room_on = true;
 static bool s_radio_on;
 static esp_timer_handle_t s_save_vol, s_restart;
 
@@ -502,7 +501,6 @@ void net_dlna_playing(bool on)
 }
 static void set_room_on(bool on)
 {
-    s_room_on = on;
     amp_request(on);
     if (!on) { btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop(); }
     zc_notify();

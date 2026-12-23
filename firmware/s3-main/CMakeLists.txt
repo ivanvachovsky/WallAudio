@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.10.19")
+set(PROJECT_VER "0.10.20")
 set(EXTRA_COMPONENT_DIRS ../components ../third_party/esp-serial-flasher ../third_party/mdns ../third_party/esp_audio_codec ../third_party/sendspin ../third_party/airplay ../third_party/libsodium ../third_party/spotify)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(zamp-s3)
