@@ -153,6 +153,7 @@ bool        voice_needs_amp(void);       /* an answer must be heard, even with t
 esp_err_t   wake_init(void);             /* wake.c */
 int         voice_light(void);           /* 0 nothing, 1 listening, 2 thinking, 3 speaking, 4 failed */
 
+size_t      diag_mic_copy(int16_t *mono, size_t max, float gain);
 bool        diag_busy(void);             /* recording or playing */
 bool        diag_playing(void);          /* a microphone recording is on the speakers */
 void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */

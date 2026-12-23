@@ -7,6 +7,7 @@
  */
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include "zamp.h"
 #include "zcore.h"
 #include "ww_core.h"
@@ -38,6 +39,7 @@ static uint8_t s_on = 1, s_sens = 1, s_chime = 1;
 static SemaphoreHandle_t s_lock;                      /* s_w and the partition */
 static volatile float s_score;                        /* best result of the last seconds, for the page */
 static volatile uint32_t s_count, s_us, s_late;
+static volatile float s_level = -120;                 /* loudness of what the detector gets, dB, last second's peak */
 
 void *ww_ext_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 void *ww_ext_calloc(size_t a, size_t b) { return heap_caps_calloc(a, b, MALLOC_CAP_SPIRAM); }
@@ -93,13 +95,16 @@ static void wake_task(void *arg)
 {
     int16_t b[160];
     bool was = false;
-    int64_t quiet_until = 0, best_at = 0;
+    int64_t quiet_until = 0, best_at = 0, near_at = 0, lv_at = 0;
+    float near = 0; int pk = 0;
     for (;;) {
         const bool go = s_on && mic_is_on() && s_w && !diag_busy();
         mic_wake_feed(go);
         if (!go) { was = false; s_score = 0; vTaskDelay(pdMS_TO_TICKS(200)); continue; }
         if (!mic_wake_read(b)) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
-        if (voice_active()) { was = false; continue; }                /* the conversation has the microphones */
+        for (int i = 0; i < 160; i++) { int a = abs(b[i]); if (a > pk) pk = a; }
+        if (esp_timer_get_time() - lv_at > 1000000) { lv_at = esp_timer_get_time(); s_level = pk ? 20 * log10f(pk / 32768.0f) : -120; pk = 0; }
+        if (voice_active()) { was = false; near = 0; continue; }                /* the conversation has the microphones */
         xSemaphoreTake(s_lock, portMAX_DELAY);
         float p = -1;
         if (s_w) {
@@ -112,7 +117,11 @@ static void wake_task(void *arg)
         if (p < 0) continue;
         const int64_t now = esp_timer_get_time();
         if (p >= s_score || now - best_at > 10000000) { s_score = p; best_at = now; }
+        /* near misses go to the log: the only way to see later why a call was not heard */
+        if (p > 0.08f && p > near) { near = p; near_at = now; }
+        if (near > 0 && now - near_at > 1000000) { ESP_LOGI(TAG, "almost: %.2f of %.2f, sound peak %.0f dB", near, cutoff(), s_level); near = 0; }
         if (p > cutoff() && now > quiet_until) {
+            near = 0;
             quiet_until = now + 2000000;
             s_count++;
             ESP_LOGI(TAG, "\"%s\" heard (%.2f)", s_phrase, p);
@@ -140,7 +149,7 @@ static esp_err_t h_get(httpd_req_t *r)
     cJSON_AddBoolToObject(j, "on", s_on); cJSON_AddNumberToObject(j, "sens", s_sens); cJSON_AddBoolToObject(j, "chime", s_chime);
     cJSON_AddBoolToObject(j, "mic_on", mic_is_on());
     cJSON_AddNumberToObject(j, "cutoff", (int)(cutoff() * 1000) / 1000.0); cJSON_AddNumberToObject(j, "score", (int)(s_score * 1000) / 1000.0);
-    cJSON_AddNumberToObject(j, "count", s_count); cJSON_AddNumberToObject(j, "step_us", s_us); cJSON_AddNumberToObject(j, "lost", mic_wake_lost());
+    cJSON_AddNumberToObject(j, "count", s_count); cJSON_AddNumberToObject(j, "step_us", s_us); cJSON_AddNumberToObject(j, "lost", mic_wake_lost()); cJSON_AddNumberToObject(j, "level_db", (int)s_level);
     char *s = cJSON_PrintUnformatted(j); cJSON_Delete(j);
     if (!s) return httpd_resp_send_500(r);
     httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store");
@@ -195,11 +204,50 @@ static esp_err_t h_model(httpd_req_t *r)
     if (!err && !s_w) err = s_err;
     return reply(r, err);
 }
+/* POST /api/wakeword/test          body: 16 kHz 16-bit mono sound, up to 8 s
+ * POST /api/wakeword/test?rec=GAIN  the last recording of the microphone test, times GAIN
+ * runs it through the detector on this chip and returns the best match */
+static esp_err_t h_test(httpd_req_t *r)
+{
+    enum { MAX = 8 * 16000, LEAD = 24000 };
+    char q[32] = "", g[12] = "";
+    int16_t *m = heap_caps_calloc(LEAD + MAX, 2, MALLOC_CAP_SPIRAM);
+    if (!m) return reply(r, "not enough memory");
+    size_t n = 0;
+    if (httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "rec", g, sizeof(g)) == ESP_OK) {
+        n = diag_mic_copy(m + LEAD, MAX, atof(g));
+    } else {
+        size_t want = r->content_len < MAX * 2 ? r->content_len : MAX * 2, at = 0;
+        while (at < want) { int k = httpd_req_recv(r, (char *)(m + LEAD) + at, want - at); if (k == HTTPD_SOCK_ERR_TIMEOUT) continue; if (k <= 0) break; at += k; }
+        n = at / 2;
+    }
+    if (n < 1600) { free(m); return reply(r, "no sound to test"); }
+    float best = 0; size_t where = 0; char curve[260]; int c = 0; float seg = 0; curve[0] = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_w) {
+        ww_reset(s_w);
+        for (size_t i = 0; i + 160 <= LEAD + n; i += 160) {
+            float p = ww_feed(s_w, m + i);
+            if (p > best) { best = p; where = i; }
+            if (p > seg) seg = p;
+            if (i >= LEAD && (i / 160) % 20 == 19) { if (c < 250) c += snprintf(curve + c, sizeof(curve) - c, "%s%d", c ? "," : "", (int)(seg * 100)); seg = 0; }
+        }
+        ww_reset(s_w);
+    }
+    xSemaphoreGive(s_lock);
+    int pk = 0; for (size_t i = 0; i < n; i++) { int a = abs(m[LEAD + i]); if (a > pk) pk = a; }
+    free(m);
+    char o[400];
+    snprintf(o, sizeof(o), "{\"ok\":true,\"best\":%.3f,\"at_s\":%.2f,\"peak_db\":%.0f,\"per_200ms\":[%s]}", best, ((int)where - LEAD) / 16000.0, pk ? 20 * log10f(pk / 32768.0f) : -120.0f, curve);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, o);
+}
 static void reg_task(void *arg)
 {
     while (zc_web_add("/api/wakeword", HTTP_GET, h_get) == ESP_ERR_INVALID_STATE) vTaskDelay(pdMS_TO_TICKS(500));
     zc_web_add("/api/wakeword", HTTP_POST, h_post);
     zc_web_add("/api/wakeword/model", HTTP_POST, h_model);
+    zc_web_add("/api/wakeword/test", HTTP_POST, h_test);
     vTaskDelete(NULL);
 }
 

@@ -68,6 +68,19 @@ static size_t play_src(float *out, size_t frames)
 }
 
 bool diag_playing(void) { return s_play; }
+/* copies the last microphone recording as one channel; returns samples (0 = none) */
+size_t diag_mic_copy(int16_t *o, size_t max, float gain)
+{
+    size_t n = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_state == D_READY && s_mics && s_buf) {
+        const int16_t *p = (const int16_t *)(s_buf + 44);
+        n = (s_len - 44) / 4; if (n > max) n = max;
+        for (size_t i = 0; i < n; i++) { float v = (p[2 * i] + p[2 * i + 1]) * 0.5f * gain; o[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
+    }
+    xSemaphoreGive(s_lock);
+    return n;
+}
 bool diag_busy(void) { return s_play || s_state == D_RECORDING; }
 
 static void play_stop(void)
