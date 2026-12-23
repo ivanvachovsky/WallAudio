@@ -57,6 +57,14 @@ static void put_mono(const int16_t *m, int n)
         n -= k;
     }
 }
+static void put_float(const float *f, int n)
+{
+    if ((int)(s_ans.mask + 1) - 64 - RS_HIST - rs_fillf(&s_ans) < n) return;
+    uint32_t h = s_ans.head;
+    for (int i = 0; i < n; i++) { float *d = s_ans.buf[(h + i) & s_ans.mask]; d[0] = d[1] = f[i]; }
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    s_ans.head = h + n;
+}
 static void say(const int16_t *m, int n) { for (int w = 0; s_flush && w < 5; w++) vTaskDelay(pdMS_TO_TICKS(10)); s_tail = false; put_mono(m, n); }
 static void say_stop(void) { s_flush = true; s_tail = false; }
 static int say_left(void)                             /* asked only once the Hub has sent everything */
@@ -68,28 +76,45 @@ static int say_left(void)                             /* asked only once the Hub
 }
 
 bool voice_active(void);
-/* two soft notes: "I am listening" */
-static volatile bool s_chime;
+/* "I heard you, speak now": two bell notes, as loud as a spoken answer. At low volume it does not get quieter than at
+   CHIME_MIN percent, or nobody would hear the prompt; muted stays muted. */
+#define CHIME_MIN 45
+static volatile bool s_chime, s_ask_chime;
+static volatile int64_t s_amp_until;                  /* a sound without a conversation */
 static void chime(void)
 {
-    enum { LEAD = 960, NOTE = 1440 };                 /* 60 ms for the amplifier to wake, then 2 x 90 ms */
-    int16_t *m = heap_caps_calloc(LEAD + 2 * NOTE, sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!m) return;
-    for (int i = 0; i < 2 * NOTE; i++) {
-        const int k = i % NOTE;
-        const float e = sinf((float)M_PI * k / NOTE);
-        m[LEAD + i] = (int16_t)(3300 * e * sinf(2 * (float)M_PI * (i < NOTE ? 660 : 990) * i / 16000));     /* -20 dB */
+    enum { NOTE = 2080, TOTAL = NOTE + 4000 };        /* second note after 130 ms; about 0.35 s in all */
+    const bool cold = amp_state() != AMP_ON;          /* asleep: the first tenths of a second would be lost */
+    float g = audio_volume_gain(CHIME_MIN) / fmaxf(audio_volume_gain(audio_get_volume()), 1e-4f);
+    if (g < 1) g = 1;
+    s_amp_until = esp_timer_get_time() + 1200000;
+    put_mono(NULL, cold ? 5600 : 320);
+    for (int i = 0; i < TOTAL; i += 160) {
+        float f[160];
+        for (int k = 0; k < 160; k++) {
+            float v = 0;
+            for (int n = 0; n < 2; n++) {
+                const int t = i + k - n * NOTE;
+                if (t < 0) continue;
+                const float x = t / 16000.0f, w = 2 * (float)M_PI * (n ? 1174.7f : 784.0f) * x;
+                const float e = (t < 64 ? t / 64.0f : 1.0f) * expf(-x * 14.0f);
+                v += e * (0.80f * sinf(w) + 0.14f * sinf(2 * w) + 0.06f * sinf(3 * w));
+            }
+            const int left = TOTAL - (i + k);
+            f[k] = v * 0.55f * g * (left < 800 ? left / 800.0f : 1.0f);
+        }
+        put_float(f, 160);
     }
-    put_mono(m, LEAD + 2 * NOTE); put_mono(NULL, 800);
+    put_mono(NULL, 800);
     s_tail = true;
-    free(m);
 }
+void voice_chime_test(void) { s_ask_chime = true; }
 void voice_wake(const char *phrase, bool with_chime) { s_chime = with_chime; vc_wake(phrase); }
 
 static volatile int64_t s_restore_at;                 /* room off: music stays silent until the amplifier sleeps again */
 bool voice_needs_amp(void)
 {
-    return voice_active() || s_restore_at;
+    return voice_active() || s_restore_at || esp_timer_get_time() < s_amp_until;
 }
 static void on_state(vc_state_t s)
 {
@@ -138,6 +163,7 @@ static void voice_task(void *arg)
     if (mdns_service_add(p.name, "_esphomelib", "_tcp", PORT, txt, sizeof(txt) / sizeof(txt[0])) == ESP_OK) ESP_LOGI(TAG, "waiting for the Hub on port %d", PORT);
     for (;;) {
         vc_loop(50);
+        if (s_ask_chime) { s_ask_chime = false; if (!voice_active()) chime(); }
         if (s_restore_at && esp_timer_get_time() > s_restore_at) { s_restore_at = 0; vTaskDelay(pdMS_TO_TICKS(150)); audio_duck(1.0f); }
     }
 }

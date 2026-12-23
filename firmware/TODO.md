@@ -75,3 +75,7 @@
 ## 0.13.1 - 0.13.3 (Dec 23)
 - "Hey Zumungo" confirmed on the unit: calls scored 0.73 to 0.92 against the model's 0.79. Limit adjustable on the page (40 to 99 %), with the last 8 calls shown.
 - The first three tries after loading the model failed; not reproduced (reloading and 16 minutes of running both kept working). Near misses are logged.
+
+## 0.13.4 (Dec 23)
+- Chime made audible: two bell notes about as loud as a spoken answer, never below the level of 45 % volume, and held back 0.35 s when the amplifier was asleep.
+  Play button on the page.

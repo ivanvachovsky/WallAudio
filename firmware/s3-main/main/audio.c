@@ -270,6 +270,7 @@ void audio_capture(int32_t *lr, size_t frames)
     s_cap_at = 0; s_cap_n = frames;
     s_cap = lr;
 }
+float audio_volume_gain(int pct) { return vol_to_gain(pct, false); }
 void audio_set_voice(audio_src_fn fn) { s_voice = fn; }
 void audio_duck(float g) { s_duck = g; }
 void audio_solo(size_t (*fn)(float *, size_t)) { s_solo = fn; }

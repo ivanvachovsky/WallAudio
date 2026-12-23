@@ -173,7 +173,8 @@ static esp_err_t h_post(httpd_req_t *r)
     if (!j) return reply(r, "bad request");
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "on"))) s_on = cJSON_IsTrue(v);
     if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "limit")) && (!v->valueint || (v->valueint >= 40 && v->valueint <= 99))) s_limit = v->valueint;
-    if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "chime"))) s_chime = cJSON_IsTrue(v);
+    if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "chime"))) { s_chime = cJSON_IsTrue(v); if (s_chime) voice_chime_test(); }     /* let them hear it */
+    if (cJSON_IsTrue(cJSON_GetObjectItem(j, "play_chime"))) { voice_chime_test(); cJSON_Delete(j); return reply(r, NULL); }
     if (cJSON_IsTrue(cJSON_GetObjectItem(j, "rewrite")) && s_map) {   /* self-test: write the same model again and load it, as an upload does */
         hdr_t h; memcpy(&h, s_map, sizeof(h));
         const size_t n = sizeof(h) + PAD(h.json_len) + PAD(h.model_len);

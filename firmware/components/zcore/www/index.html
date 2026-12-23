@@ -225,7 +225,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
       <div class="row"><label>Limit</label><div class="grow"><input type="range" id="ww_lim" min="40" max="99" step="1"></div><div id="ww_limv" style="min-width:44px;text-align:right"></div></div>
       <p class="sub">A call counts when its match reaches the limit. Lower: hears you more easily, but wakes by mistake more often. <span id="ww_own"></span></p>
       <p class="sub" id="ww_last"></p>
-      <div class="row"><label>Chime</label><div class="grow"><select id="ww_chime"><option value="1">On</option><option value="0">Off</option></select></div></div>
+      <div class="row"><label>Chime</label><div class="grow"><select id="ww_chime"><option value="1">On</option><option value="0">Off</option></select></div><button id="ww_play">Play</button></div>
     </div>
     <details><summary>Load a wake word</summary>
       <p class="sub">Choose the two files of a microWakeWord model (.tflite and .json). They stay in this box.</p>
@@ -374,8 +374,9 @@ async function wwPoll(){
   if(!$('ww_set').contains(document.activeElement)){$('ww_on').value=WW.on?1:0;$('ww_lim').value=lim;$('ww_limv').textContent=lim+' %';$('ww_chime').value=WW.chime?1:0}
   setTimeout(wwPoll,document.hidden?10000:1500);
 }
-async function wwSave(o){try{const r=await fetch('/api/wakeword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});const j=await r.json();msg('ww_msg',j.ok?'Saved.':j.error,j.ok)}catch(e){msg('ww_msg',e.message,false)}}
+async function wwSave(o,quiet){try{const r=await fetch('/api/wakeword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});const j=await r.json();msg('ww_msg',j.ok?(quiet?'':'Saved.'):j.error,j.ok)}catch(e){msg('ww_msg',e.message,false)}}
 $('ww_on').onchange=e=>wwSave({on:e.target.value==='1'});$('ww_chime').onchange=e=>wwSave({chime:e.target.value==='1'});
+$('ww_play').onclick=()=>wwSave({play_chime:true},true);
 $('ww_lim').oninput=e=>$('ww_limv').textContent=e.target.value+' %';$('ww_lim').onchange=e=>{wwSave({limit:+e.target.value});e.target.blur()};
 /* one file for the box (wake.c): "ZWW1", two lengths, CRC-32, description and model, each padded to 16 bytes */
 function wwPack(json,model){

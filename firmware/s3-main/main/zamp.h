@@ -56,6 +56,7 @@ typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_
 void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
 void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
 bool      audio_capturing(void);
+float     audio_volume_gain(int percent);           /* the volume curve */
 void      audio_set_voice(audio_src_fn fn);       /* the assistant's answer: over the music, not turned down with it */
 void      audio_duck(float gain);                 /* turns the music down (1 = normal), smoothly */
 void      audio_solo(size_t (*fn)(float *lr, size_t frames));   /* only this source is heard; NULL ends it */
@@ -148,6 +149,7 @@ bool        net_mic_saved(void);
 esp_err_t   voice_init(void);
 bool        voice_active(void);
 void        voice_stop(void);
+void        voice_chime_test(void);
 void        voice_wake(const char *phrase, bool chime);   /* the wake word was heard */
 bool        voice_needs_amp(void);       /* an answer must be heard, even with the room off */
 esp_err_t   wake_init(void);             /* wake.c */
