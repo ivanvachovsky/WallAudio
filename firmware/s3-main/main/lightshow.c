@@ -3,32 +3,44 @@
 #include <string.h>
 #define ZERO_VU 0.7079f                 /* 10^(-3/20) */
 
-bool light_frame(light_t *s, int style, float rms_db, float dt, uint8_t out[][3], int n)
+/* needle: a damped spring that reaches the reading in about 300 ms with a small overshoot */
+static float needle(float *x, float *v, float rms_db, float gain, float dt)
 {
-    memset(out, 0, n * 3);
-    /* needle: a damped spring that reaches the reading in about 300 ms with a small overshoot */
-    float target = fminf(1.06f, powf(10.0f, (rms_db - VU_REF_DB - 3.0f) / 20.0f));
-    if (dt > 0.05f) dt = 0.05f;
+    const float target = fminf(1.06f, gain * powf(10.0f, (rms_db - VU_REF_DB - 3.0f) / 20.0f));
     const float wn = 2 * (float)M_PI * 2.1f, z = 0.78f, h = dt / 4;
     for (int k = 0; k < 4; k++) {
-        s->v += (wn * wn * (target - s->x) - 2 * z * wn * s->v) * h;
-        s->x += s->v * h;
-        if (s->x > 1.06f) { s->x = 1.06f; if (s->v > 0) s->v = 0; }
-        if (s->x < -0.03f) { s->x = -0.03f; if (s->v < 0) s->v = 0; }
+        *v += (wn * wn * (target - *x) - 2 * z * wn * *v) * h;
+        *x += *v * h;
+        if (*x > 1.06f) { *x = 1.06f; if (*v > 0) *v = 0; }
+        if (*x < -0.03f) { *x = -0.03f; if (*v < 0) *v = 0; }
     }
-    const float x = s->x < 0 ? 0 : s->x > 1 ? 1 : s->x;
-    if (x < 0.004f) return false;
+    return *x < 0 ? 0 : *x > 1 ? 1 : *x;
+}
 
-    if (style == 3) {                                           /* whole line breathes, a little brighter in the middle */
-        for (int i = 0; i < n; i++) {
-            float d = (i - (n - 1) / 2.0f) / (n / 2.0f), w = x * x * (1.0f - 0.55f * d * d);
-            out[i][0] = (uint8_t)(70 * w); out[i][1] = (uint8_t)(60 * w); out[i][2] = (uint8_t)(255 * w);
-        }
+bool light_frame(light_t *s, int style, float l_db, float r_db, float bal_l, float bal_r, float dt, uint8_t out[][3], int n)
+{
+    memset(out, 0, n * 3);
+    if (dt > 0.05f) dt = 0.05f;
+    const float db = l_db > r_db ? l_db : r_db;
+    const float x = needle(&s->x[0], &s->v[0], db, 1.0f, dt);
+    const float xl = needle(&s->x[1], &s->v[1], l_db, bal_l, dt);
+    const float xr = needle(&s->x[2], &s->v[2], r_db, bal_r, dt);
+
+    /* glow, as the eye sees it: 0 dark; music moves it between 0.40 (6 dB or more below 0 VU) and 1 (0 VU) */
+    float vu = db - VU_REF_DB, g = db < -60.0f ? 0 : 1.0f + vu * (0.60f / 6.0f);
+    if (db >= -60.0f) g = g < 0.40f ? 0.40f : g > 1 ? 1 : g;
+    s->glow += (g - s->glow) * fminf(1.0f, dt / (g > s->glow ? 0.25f : 0.70f));
+
+    if (style == 3) {                                           /* every light the same: candle amber */
+        if (s->glow < 0.05f) return false;
+        const float w = powf(s->glow, 2.2f);
+        for (int i = 0; i < n; i++) { out[i][0] = (uint8_t)(255 * w + 0.5f); out[i][1] = (uint8_t)(88 * w + 0.5f); }
         return true;
     }
+    if ((style == 2 ? fmaxf(xl, xr) : x) < 0.004f) return false;
     const int half = n / 2;
-    const float len = x * (style == 2 ? half : n);
     for (int i = 0; i < n; i++) {
+        const float len = style == 2 ? (i < half ? xl : xr) * half : x * n;
         int k = style == 2 ? (i >= half ? i - half : half - 1 - i) : i;      /* distance from where it grows */
         float w = len - k; w = w < 0 ? 0 : w > 1 ? 1 : w;                    /* the tip fades in: smooth movement */
         if (style == 2) {                                                    /* blue in the middle to cyan at the ends */

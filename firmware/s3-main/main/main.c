@@ -81,7 +81,8 @@ static void ui_task(void *arg)
         const int style = s_light_style;
         bool music = style && room && !audio_get_mute();
         float lv[4]; audio_src_levels(lv);
-        bool moving = music && light_frame(&show, style, lv[0] > lv[1] ? lv[0] : lv[1], (now - prev) / 1e6f, line, LED_LINE_N);
+        const int bal = audio_get_balance();
+        bool moving = music && light_frame(&show, style, lv[0], lv[1], bal > 0 ? 1.0f - bal / 100.0f : 1.0f, bal < 0 ? 1.0f + bal / 100.0f : 1.0f, (now - prev) / 1e6f, line, LED_LINE_N);
         prev = now;
 
         leds_fill(0, 0, 0);
@@ -111,6 +112,7 @@ static void ui_task(void *arg)
         zc_wifi_t w = zc_wifi_state();                   /* green = on Wi-Fi, blinking = connecting, amber blink = setup hotspot */
         if (w == ZC_WIFI_CONNECTED) leds_set(LED_ST_WIFI, 0, 255, 0);
         else if (blink) leds_set(LED_ST_WIFI, w == ZC_WIFI_SETUP ? 255 : 0, w == ZC_WIFI_SETUP ? 140 : 255, 0);
+        leds_even(moving && style == 3);
         leds_show();
         vTaskDelay(pdMS_TO_TICKS(music ? 25 : 50));
     }

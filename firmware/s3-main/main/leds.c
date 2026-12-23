@@ -68,13 +68,23 @@ void leds_fill(uint8_t r, uint8_t g, uint8_t b)
 
 void leds_set_brightness(uint8_t pct) { s_bright = pct > 100 ? 100 : pct; }
 
+/* Even colour at low brightness: with a 15 % cap a channel has only a few steps, so a mixed colour would change
+   hue while fading. Neighbouring lights round at different points instead; the eye sees the average. */
+static bool s_even;
+void leds_even(bool on) { s_even = on; }
+static uint8_t scale(int v, int i)
+{
+    static const uint8_t thr[4] = { 12, 62, 37, 87 };
+    return (uint8_t)((v * s_bright + (s_even && v ? thr[i & 3] : 0)) / 100);
+}
+
 void leds_show(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (int i = 0; i < LED_COUNT; i++) {
-        s_grb[3 * i + 0] = (uint8_t)(s_rgb[i][1] * s_bright / 100);
-        s_grb[3 * i + 1] = (uint8_t)(s_rgb[i][0] * s_bright / 100);
-        s_grb[3 * i + 2] = (uint8_t)(s_rgb[i][2] * s_bright / 100);
+        s_grb[3 * i + 0] = scale(s_rgb[i][1], i);
+        s_grb[3 * i + 1] = scale(s_rgb[i][0], i);
+        s_grb[3 * i + 2] = scale(s_rgb[i][2], i);
     }
     rmt_transmit_config_t tc = { .loop_count = 0 };
     rmt_transmit(s_chan, s_enc, s_grb, sizeof(s_grb), &tc);

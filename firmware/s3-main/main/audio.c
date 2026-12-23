@@ -219,6 +219,7 @@ void audio_set_max_volume(int pct) { s_max_pct = pct < 10 ? 10 : pct > 100 ? 100
 void audio_set_volume(int pct) { s_vol_pct = pct < 0 ? 0 : pct > s_max_pct ? s_max_pct : pct; }
 int  audio_get_volume(void) { return s_vol_pct; }
 void audio_set_mute(bool m) { s_mute = m; }
+int  audio_get_balance(void) { return s_balance; }
 void audio_set_balance(int b) { s_balance = b < -100 ? -100 : b > 100 ? 100 : b; }
 bool audio_get_mute(void) { return s_mute; }
 void audio_bt_enable(bool on) { s_bt_on = on; }

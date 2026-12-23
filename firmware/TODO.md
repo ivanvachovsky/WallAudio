@@ -34,3 +34,7 @@
 ## 0.11.2 (Dec 22)
 - Light styles move exactly like the VU needles on the page (Ivan: the bar was always in the red). Red only above 0 VU. Same scale and damping as
   index.html: change both together.
+
+## 0.11.3 (Dec 22)
+- Level bar approved by Ivan ("perfect"): do not change. Centre: left half = left channel, right half = right channel, after the balance slider.
+  Soft glow: whole line in one candle amber, swelling slowly with the music.

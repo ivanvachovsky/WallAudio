@@ -39,6 +39,7 @@ void      audio_set_volume(int pct);     /* 0..100, smooth ramp, capped by the r
 void      audio_set_max_volume(int pct); /* speaker-protection ceiling */
 int       audio_get_volume(void);
 void      audio_set_mute(bool mute);
+int       audio_get_balance(void);
 void      audio_set_balance(int bal);  /* -100 left only .. 0 centre .. +100 right only */
 bool      audio_get_mute(void);
 void      audio_tone(float hz, float dbfs);   /* hz <= 0 stops the tone */
@@ -62,6 +63,7 @@ esp_err_t leds_init(void);
 void      leds_set(int idx, uint8_t r, uint8_t g, uint8_t b);
 void      leds_fill(uint8_t r, uint8_t g, uint8_t b);
 void      leds_show(void);
+void        leds_even(bool on);          /* keep a mixed colour true at low brightness */
 void      leds_set_brightness(uint8_t pct);   /* global cap, 0..100 */
 void      leds_bar(int pct, uint8_t r, uint8_t g, uint8_t b);   /* light line as a level bar */
 void      leds_test(void);                    /* walks every LED R, G, B, white */
