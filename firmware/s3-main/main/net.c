@@ -425,7 +425,7 @@ static void transport(zc_transport_t cmd, int32_t arg)
 
 bool net_source_active(void)
 {
-    if (s_radio_on || s_ap_playing || s_sp_playing || dlna_playing() || spin_playing() || slim_playing()) return true;
+    if (diag_playing() || s_radio_on || s_ap_playing || s_sp_playing || dlna_playing() || spin_playing() || slim_playing()) return true;
     bt_status_t b; btlink_get(&b);
     return b.streaming;
 }

@@ -44,3 +44,8 @@
   a change. In this style only, with the room on: hold + / - steps to the next / previous sound preset, first after 2 s and then every 2 s; the 2 s functions
   (pairing, microphones) need another style or room off. Both held still switches the room. Volume taps and mute unchanged.
 - The Custom curve is kept when another preset is chosen (it used to be lost); it joins the key scrolling once it exists.
+
+## 0.11.5 (Dec 23)
+- Equalizer key scrolling confirmed on the unit (log: 6 presets, about 2.2 s apart).
+- Microphone test plays the recording on the box's own speakers (or in the browser), with a waveform and a moving line. Before, it only played on the
+  computer showing the page. First recordings: both sides about -60 dB with speech, matched within 1 dB, correlation 0.90.

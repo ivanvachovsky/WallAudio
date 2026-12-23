@@ -39,6 +39,7 @@ static volatile float s_lim_now = 1.0f, s_lim_min = 1.0f;
 static volatile uint32_t s_lim_ms;
 static int32_t *volatile s_cap;             /* diagnostics: copy of what goes to the DAC */
 static volatile size_t s_cap_n, s_cap_at;
+static size_t (*volatile s_solo)(float *, size_t);
 #define MAX_SRC 8
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
@@ -119,7 +120,8 @@ static void audio_task(void *arg)
         const float bl_step = (bl_t - bal_l) / frames, br_step = (br_t - bal_r) / frames;   /* ramped like the volume */
         const float step = (target - gain) / frames;      /* linear ramp across the block: no zipper noise */
         const float tone_amp = s_tone_amp, dphi = 2.0f * (float)M_PI * s_tone_hz / s_rate;
-        const bool bt = s_bt_on;
+        size_t (*solo)(float *, size_t) = s_solo;      /* the others keep running, unheard */
+        const bool bt = s_bt_on && !solo;
         if (bt) memcpy(s_bt_raw, rx, sizeof(s_bt_raw));
         /* network sources (music server, internet radio), already resampled to our rate */
         size_t net_n = 0;
@@ -127,10 +129,11 @@ static void audio_task(void *arg)
             audio_src_fn f = s_src[k];
             if (!f) continue;
             size_t n = f(tmp, frames);
-            if (!n) continue;
+            if (!n || solo) continue;
             if (!net_n) { memcpy(net, tmp, n * 2 * sizeof(float)); net_n = n; }
             else { for (size_t i = 0; i < n * 2; i++) net[i] += tmp[i]; if (n > net_n) { for (size_t i = net_n * 2; i < n * 2; i++) net[i] = tmp[i]; net_n = n; } }
         }
+        if (solo) net_n = solo(net, frames);
         for (size_t i = 0; i < frames; i++) {
             float l = 0, r = 0;
             if (bt) {
@@ -257,6 +260,7 @@ void audio_capture(int32_t *lr, size_t frames)
     s_cap_at = 0; s_cap_n = frames;
     s_cap = lr;
 }
+void audio_solo(size_t (*fn)(float *, size_t)) { s_solo = fn; }
 bool audio_capturing(void) { return s_cap && s_cap_at < s_cap_n; }
 void audio_bt_raw(uint32_t out[8]) { memcpy(out, s_bt_raw, sizeof(s_bt_raw)); }
 

@@ -56,6 +56,7 @@ typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_
 void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
 void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
 bool      audio_capturing(void);
+void      audio_solo(size_t (*fn)(float *lr, size_t frames));   /* only this source is heard; NULL ends it */
 void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
 /* leds.c — 28 WS2812B */
@@ -132,6 +133,7 @@ bool        net_source_active(void);     /* a source is open (its sound may stil
 
 /* diag.c — sound tests from the page */
 void        diag_init(void);
+bool        diag_playing(void);          /* a microphone recording is on the speakers */
 void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */
 void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */
 void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
