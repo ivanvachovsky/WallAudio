@@ -55,7 +55,6 @@ typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_
 void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
 void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
 bool      audio_capturing(void);
-float     audio_fast_level_db(void);     /* loudness of the last few milliseconds, before volume */
 void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
 /* leds.c — 28 WS2812B */

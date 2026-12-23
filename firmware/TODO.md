@@ -30,3 +30,7 @@
 ## 0.11.1 (Dec 22)
 - Lights style was stored but never drawn. Now: level bar (green/amber/red from the left), centre (blue to cyan, outwards), soft glow. Dark when
   silent, muted or room off. Volume bar, microphone colour, pairing and fault still take over the line. To confirm on the real unit.
+
+## 0.11.2 (Dec 22)
+- Light styles move exactly like the VU needles on the page (Ivan: the bar was always in the red). Red only above 0 VU. Same scale and damping as
+  index.html: change both together.

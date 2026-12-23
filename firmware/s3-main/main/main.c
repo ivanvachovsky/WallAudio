@@ -80,7 +80,8 @@ static void ui_task(void *arg)
         bool blink = (now / 500000) & 1;         /* 1 Hz */
         const int style = s_light_style;
         bool music = style && room && !audio_get_mute();
-        bool moving = music && light_frame(&show, style, audio_fast_level_db(), (now - prev) / 1e6f, line, LED_LINE_N);
+        float lv[4]; audio_src_levels(lv);
+        bool moving = music && light_frame(&show, style, lv[0] > lv[1] ? lv[0] : lv[1], (now - prev) / 1e6f, line, LED_LINE_N);
         prev = now;
 
         leds_fill(0, 0, 0);
