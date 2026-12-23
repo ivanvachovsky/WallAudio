@@ -27,6 +27,7 @@ static volatile bool s_bt_on;
 static uint32_t s_bt_raw[8];
 static volatile float s_tone_hz, s_tone_amp;
 static volatile float s_out_peak, s_bt_peak, s_src_peak;
+static volatile float s_fast_ms;            /* mean square, instant attack, 70 ms release: for the lights */
 static volatile float s_src_lv[4];          /* before volume: mean-square L, R, peak L, R (linear) */
 /* EQ: designed outside the audio task (it takes a few ms), handed over at the next block */
 static eq_design_t s_eq, s_eq_next;
@@ -149,6 +150,7 @@ static void audio_task(void *arg)
             mix[2 * i] = l; mix[2 * i + 1] = r;
         }
         eq_process(&s_eq, eqs, mix, frames);
+        const float sq0 = lv_sq[0] + lv_sq[1];
         for (size_t i = 0; i < frames; i++) {
             float l = mix[2 * i], r = mix[2 * i + 1];
             { float al = fabsf(l), ar = fabsf(r);                                       /* before volume */
@@ -162,6 +164,7 @@ static void audio_task(void *arg)
             if (a > out_pk) out_pk = a;
             mix[2 * i] = l; mix[2 * i + 1] = r;
         }
+        { float ms = (lv_sq[0] + lv_sq[1] - sq0) / (2 * frames), e = s_fast_ms * 0.93f; s_fast_ms = ms > e ? ms : e; }
         limit_block(mix, held, &lim_g, &lim_need, frames, tx);
         { float *t = held; held = mix; mix = t; }
         { int32_t *cap = s_cap; size_t at = s_cap_at;
@@ -241,6 +244,7 @@ void audio_set_eq(const int8_t db[EQ_BANDS])
     taskEXIT_CRITICAL(&s_eq_mux);
     ESP_LOGI(TAG, "EQ %s, peak %+.1f dB (designed in %lld ms)", d.bypass ? "flat" : "on", 20.0f * log10f(d.peak), us / 1000);
 }
+float audio_fast_level_db(void) { float m = s_fast_ms; return m > 1e-12f ? 10.0f * log10f(m) : -120.0f; }
 void audio_set_ceiling(float c) { s_ceiling = c < 0.1f ? 0.1f : c > 0.98f ? 0.98f : c; }
 void audio_limit_get(audio_limit_t *o)
 {

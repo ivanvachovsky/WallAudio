@@ -524,6 +524,7 @@ static void apply_settings(const zc_settings_t *c)
     audio_set_max_volume(c->max_volume);
     audio_set_balance(c->balance);
     leds_set_brightness(c->led_max);
+    ui_set_light_style(c->light_style);
     audio_set_eq(c->eq);
     if (s_rate_at_boot && c->audio_rate != s_rate_at_boot) {
         ESP_LOGW(TAG, "audio format changed to %lu Hz: restarting", (unsigned long)c->audio_rate);

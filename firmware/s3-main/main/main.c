@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include "lightshow.h"
 #include "zamp.h"
 #include "board.h"
 #include "zlink.h"
@@ -57,11 +58,16 @@ static void on_key(key_event_t ev)
 }
 
 /* ---------------- LED user interface ---------------- */
+static volatile uint8_t s_light_style;
+void ui_set_light_style(uint8_t style) { s_light_style = style; }
 void ui_show_mics(uint32_t ms) { s_mic_until = esp_timer_get_time() + ms * 1000LL; }
 
 static void ui_task(void *arg)
 {
-    int frame = 0, last_vol = -1;
+    int last_vol = -1;
+    static light_t show;
+    static uint8_t line[LED_LINE_N][3];
+    int64_t prev = esp_timer_get_time();
     for (;;) {
         int64_t now = esp_timer_get_time();
         bool room = amp_requested();
@@ -71,12 +77,16 @@ static void ui_task(void *arg)
         bt_status_t bt; btlink_get(&bt);
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
-        bool blink = (frame / 10) & 1;           /* 1 Hz at 20 frames/s */
+        bool blink = (now / 500000) & 1;         /* 1 Hz */
+        const int style = s_light_style;
+        bool music = style && room && !audio_get_mute();
+        bool moving = music && light_frame(&show, style, audio_fast_level_db(), (now - prev) / 1e6f, line, LED_LINE_N);
+        prev = now;
 
         leds_fill(0, 0, 0);
         /* light line, highest priority first */
         if (a == AMP_FAULT_RETRY || a == AMP_FAULT_LOCKED) {
-            int lvl = (int)(127 + 127 * sinf(frame * 0.2f));
+            int lvl = (int)(127 + 127 * sinf((now % 100000000) * 4e-6f));
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, lvl, 0, 0);
         } else if (bt.state == ZL_ST_PAIRING) {
             if (blink) for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, 40, 255);
@@ -85,6 +95,8 @@ static void ui_task(void *arg)
         } else if (now < s_mic_until) {              /* otherwise the line stays dark (chosen Dec 22) */
             uint8_t g = mic_is_on() ? 0 : 60, b = mic_is_on() ? 60 : 0;   /* blue listening, green muted */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, g, b);
+        } else if (moving) {                         /* music styles; the line is wired right to left */
+            for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + LED_LINE_N - 1 - i, line[i][0], line[i][1], line[i][2]);
         }
         /* key halos: blue when the room is on, yellow while muted */
         uint8_t hr = 0, hg = 0, hb = 0;
@@ -99,8 +111,7 @@ static void ui_task(void *arg)
         if (w == ZC_WIFI_CONNECTED) leds_set(LED_ST_WIFI, 0, 255, 0);
         else if (blink) leds_set(LED_ST_WIFI, w == ZC_WIFI_SETUP ? 255 : 0, w == ZC_WIFI_SETUP ? 140 : 255, 0);
         leds_show();
-        frame++;
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(music ? 25 : 50));
     }
 }
 

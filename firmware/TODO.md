@@ -26,3 +26,7 @@
   for tones; poor sound must come from elsewhere (source/decoder, DAC, amplifier, speakers, EQ or level). 
 - Both chips updated over the network, no Bluetooth reflash at start.
 - Still to confirm by ear/hand: microphones, amplifier sleep and wake, pairing a second phone while the first plays.
+
+## 0.11.1 (Dec 22)
+- Lights style was stored but never drawn. Now: level bar (green/amber/red from the left), centre (blue to cyan, outwards), soft glow. Dark when
+  silent, muted or room off. Volume bar, microphone colour, pairing and fault still take over the line. To confirm on the real unit.

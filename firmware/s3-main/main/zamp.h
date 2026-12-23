@@ -55,6 +55,7 @@ typedef struct { float ceiling_db, now_db, max_db; uint32_t limited_ms; } audio_
 void      audio_limit_get(audio_limit_t *out);   /* max and time since the last call */
 void      audio_capture(int32_t *lr, size_t frames);   /* copies what goes to the DAC; NULL stops */
 bool      audio_capturing(void);
+float     audio_fast_level_db(void);     /* loudness of the last few milliseconds, before volume */
 void      audio_set_eq(const int8_t db[10]);   /* dB per band, 31 Hz .. 16 kHz */
 
 /* leds.c — 28 WS2812B */
@@ -129,6 +130,7 @@ bool        net_source_active(void);     /* a source is open (its sound may stil
 
 /* diag.c — sound tests from the page */
 void        diag_init(void);
+void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
 void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */
 
 /* radioplay.c — decodes internet radio (MP3, AAC, HE-AAC) and plays it */
