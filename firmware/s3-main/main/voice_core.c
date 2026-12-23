@@ -34,6 +34,7 @@ static work_t *W;
 static int s_listen = -1;
 static conn_t s_c[MAX_CONN];
 static volatile bool s_ask_talk, s_ask_stop;
+static char s_phrase[48];                           /* how this conversation was started; empty = by hand */
 static vc_status_t s_st;
 static pthread_mutex_t s_mx = PTHREAD_MUTEX_INITIALIZER;
 static int64_t s_since;                             /* when the current state began */
@@ -110,8 +111,10 @@ static void fail(const char *text)
 }
 static void request(conn_t *c, bool start)
 {
-    uint8_t b[32]; pb_t p = { b, 0, sizeof(b) };
-    f_num(&p, 1, start);                            /* no wake word: straight to speech recognition */
+    uint8_t b[80]; pb_t p = { b, 0, sizeof(b) };
+    f_num(&p, 1, start);                            /* the wake word, if any, was heard here: straight to speech recognition */
+    /* with the phrase the server can see that another satellite heard the same call, and let only one answer */
+    if (start) f_str(&p, 5, s_phrase);
     msg(c, M_VA_REQ, &p);
 }
 static void begin(void)
@@ -190,7 +193,8 @@ static void event(const uint8_t *b, int n)
     case EV_ERROR: {
         char code[48], m[120];
         ev_text(b, n, "code", code, sizeof(code)); ev_text(b, n, "message", m, sizeof(m));
-        if (!strcmp(code, "stt-no-text-recognized")) fail("No words were understood.");
+        if (!strcmp(code, "duplicate_wake_up_detected")) { mic(false); P.log("voice: another satellite answers"); set_state(VC_IDLE); }
+        else if (!strcmp(code, "stt-no-text-recognized")) fail("No words were understood.");
         else { char e[180]; snprintf(e, sizeof(e), "The Hub says: %s", m[0] ? m : code); fail(e); }
         break;
     }
@@ -355,6 +359,7 @@ void vc_loop(int wait_ms)
     }
 }
 
-void vc_talk(void) { s_ask_talk = true; }
+void vc_talk(void) { s_phrase[0] = 0; s_ask_talk = true; }
+void vc_wake(const char *phrase) { size_t n = strlen(phrase); if (n > sizeof(s_phrase) - 1) n = sizeof(s_phrase) - 1; memcpy(s_phrase, phrase, n); s_phrase[n] = 0; s_ask_talk = true; }
 void vc_stop(void) { s_ask_stop = true; }
 void vc_get(vc_status_t *o) { pthread_mutex_lock(&s_mx); *o = s_st; pthread_mutex_unlock(&s_mx); }

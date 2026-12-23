@@ -13,6 +13,7 @@
 #include "resampler.h"
 #include "cJSON.h"
 #include "mdns.h"
+#include <math.h>
 #include "esp_mac.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -66,10 +67,38 @@ static int say_left(void)                             /* asked only once the Hub
     return f > 0 ? f : 0;
 }
 
+bool voice_active(void);
+/* two soft notes: "I am listening" */
+static volatile bool s_chime;
+static void chime(void)
+{
+    enum { LEAD = 960, NOTE = 1440 };                 /* 60 ms for the amplifier to wake, then 2 x 90 ms */
+    int16_t *m = heap_caps_calloc(LEAD + 2 * NOTE, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!m) return;
+    for (int i = 0; i < 2 * NOTE; i++) {
+        const int k = i % NOTE;
+        const float e = sinf((float)M_PI * k / NOTE);
+        m[LEAD + i] = (int16_t)(3300 * e * sinf(2 * (float)M_PI * (i < NOTE ? 660 : 990) * i / 16000));     /* -20 dB */
+    }
+    put_mono(m, LEAD + 2 * NOTE); put_mono(NULL, 800);
+    s_tail = true;
+    free(m);
+}
+void voice_wake(const char *phrase, bool with_chime) { s_chime = with_chime; vc_wake(phrase); }
+
+static volatile int64_t s_restore_at;                 /* room off: music stays silent until the amplifier sleeps again */
+bool voice_needs_amp(void)
+{
+    return voice_active() || s_restore_at;
+}
 static void on_state(vc_state_t s)
 {
     s_state = s; s_state_at = esp_timer_get_time();
-    audio_duck(s == VC_LISTENING ? 0.03f : s == VC_THINKING ? 0.10f : s == VC_SPEAKING ? 0.07f : 1.0f);
+    if (s == VC_LISTENING && s_chime) chime();
+    s_chime = false;
+    if (!amp_requested()) {                           /* only the answer may be heard */
+        if (s == VC_IDLE || s == VC_ERROR) s_restore_at = s_state_at + 400000; else { s_restore_at = 0; audio_duck(0); }
+    } else audio_duck(s == VC_LISTENING ? 0.03f : s == VC_THINKING ? 0.10f : s == VC_SPEAKING ? 0.07f : 1.0f);
     zc_notify();
 }
 int voice_light(void)
@@ -107,7 +136,10 @@ static void voice_task(void *arg)
     mdns_txt_item_t txt[] = { { "friendly_name", p.friendly }, { "version", "2025.12.0" }, { "mac", mac }, { "platform", "ESP32" },
                               { "board", "esp32-s3-devkitc-1" }, { "network", "wifi" }, { "project_name", "Zumungo.Streamer-Amp" }, { "project_version", p.version } };
     if (mdns_service_add(p.name, "_esphomelib", "_tcp", PORT, txt, sizeof(txt) / sizeof(txt[0])) == ESP_OK) ESP_LOGI(TAG, "waiting for the Hub on port %d", PORT);
-    for (;;) vc_loop(100);
+    for (;;) {
+        vc_loop(50);
+        if (s_restore_at && esp_timer_get_time() > s_restore_at) { s_restore_at = 0; vTaskDelay(pdMS_TO_TICKS(150)); audio_duck(1.0f); }
+    }
 }
 
 /* ---------- page ---------- */
@@ -152,7 +184,6 @@ static esp_err_t h_post(httpd_req_t *r)
         if (v) { vc_get(v); hub = v->hub; free(v); }
         if (!mic_is_on()) return bad(r, "The microphones are off. Hold the - key on the box for 2 seconds first.");
         if (!hub) return bad(r, "The Hub is not connected to this box yet.");
-        if (!amp_requested()) return bad(r, "The room is off. Switch it on to hear the answer.");
         if (diag_busy()) return bad(r, "The microphone test is running.");
         vc_talk();
     } else return bad(r, "talk or stop");

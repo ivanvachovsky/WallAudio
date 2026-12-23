@@ -62,3 +62,12 @@
 - Two assistant and two wake-word selects per box: made by the Hub for every voice satellite (its esphome select.py), not by our firmware. Leave the second ones.
 - Zumungo side, not ours: Find hides the voice service because the MAC already has a card; the answers use the Hub pipeline's voice, not the Dots' house voice.
 - Watch before the wake word: least free internal memory so far 5 kB. Move buffers to PSRAM first.
+
+## 0.13.0 (Dec 23): voice step 3, wake word
+- microWakeWord models on the box (ww_core.cpp on TensorFlow Lite Micro + esp-nn; vendored in third_party, Apache-2.0). tests/ww_host.cc: 48 comparisons with
+  the reference (pymicro-wakeword) on its own recordings, biggest difference 0.023, every wake word found.
+- The detector gets plain sound +24 dB; automatic gain lowers its scores, so that is used only for the sentence.
+- The model is NOT in the firmware or this repository: each box gets it from its page (Voice, Load a wake word) into the "model" partition.
+  Ivan's model: "Hey Zumungo" r2d, cutoff 0.88, for his own boxes only. Never publish it. Retraining: the setup on .36.
+- Works with the room off (the amplifier wakes for the answer only). The phrase is sent to the Hub, which lets one satellite answer.
+- Next: step 4, hearing the wake word over music (echo cancellation).

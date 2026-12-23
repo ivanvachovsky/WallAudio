@@ -98,6 +98,10 @@ esp_err_t mic_power(bool on);
 bool      mic_is_on(void);
 esp_err_t mic_record(int16_t *lr, size_t frames, float *l_dbfs, float *r_dbfs);   /* 16 kHz stereo */
 void      mic_stream(bool on);                    /* live voice signal: 16 kHz mono, cleaned (micdsp.c) */
+void      mic_mark(void);                          /* the next stream starts here (within 1 s) */
+void      mic_wake_feed(bool on);                  /* plain sound for the wake-word detector */
+bool      mic_wake_read(int16_t *mono160);
+uint32_t  mic_wake_lost(void);
 int       mic_stream_read(int16_t *mono, int max);   /* does not wait */
 esp_err_t mic_measure(uint32_t ms, float *l_dbfs, float *r_dbfs);
 
@@ -144,6 +148,9 @@ bool        net_mic_saved(void);
 esp_err_t   voice_init(void);
 bool        voice_active(void);
 void        voice_stop(void);
+void        voice_wake(const char *phrase, bool chime);   /* the wake word was heard */
+bool        voice_needs_amp(void);       /* an answer must be heard, even with the room off */
+esp_err_t   wake_init(void);             /* wake.c */
 int         voice_light(void);           /* 0 nothing, 1 listening, 2 thinking, 3 speaking, 4 failed */
 
 bool        diag_busy(void);             /* recording or playing */

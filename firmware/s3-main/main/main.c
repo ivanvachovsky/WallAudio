@@ -328,6 +328,7 @@ void app_main(void)
     ESP_ERROR_CHECK(sensors_init());
     mic_power(net_mic_saved());                      /* as the key left them; off until it was used */
     if (voice_init() != ESP_OK) ESP_LOGE(TAG, "voice not started");
+    if (wake_init() != ESP_OK) ESP_LOGE(TAG, "wake word not started");
     ESP_ERROR_CHECK(keys_init(on_key));
     ESP_ERROR_CHECK(btlink_init(ROOM_NAME, net_audio_rate(), on_bt_change));
     xTaskCreatePinnedToCore(ui_task, "ui", 4096, NULL, 4, NULL, 0);

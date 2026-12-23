@@ -217,6 +217,20 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <div class="btns" style="margin-top:10px"><button id="vc_talk">Talk</button></div>
   <div class="msg" id="vc_msg"></div>
   <div class="kv" id="vc_text" style="margin-top:8px"></div>
+  <div id="ww" class="hide">
+    <h3 style="margin:18px 0 4px;font-size:15px">Wake word</h3>
+    <p class="sub" id="ww_info">…</p>
+    <div id="ww_set">
+      <div class="row"><label>Listen for it</label><div class="grow"><select id="ww_on"><option value="1">On</option><option value="0">Off</option></select></div></div>
+      <div class="row"><label>Sensitivity</label><div class="grow"><select id="ww_sens"><option value="0">Low: fewer false alarms</option><option value="1">Medium</option><option value="2">High: hears you more easily</option></select></div></div>
+      <div class="row"><label>Chime</label><div class="grow"><select id="ww_chime"><option value="1">On</option><option value="0">Off</option></select></div></div>
+    </div>
+    <details><summary>Load a wake word</summary>
+      <p class="sub">Choose the two files of a microWakeWord model (.tflite and .json). They stay in this box.</p>
+      <div class="btns"><input type="file" id="ww_files" multiple accept=".json,.tflite" style="display:none"><button id="ww_pick">Choose files</button></div>
+    </details>
+    <div class="msg" id="ww_msg"></div>
+  </div>
 </section>
 
 <section>
@@ -347,6 +361,31 @@ async function vcPoll(){
 $('vc_talk').onclick=async()=>{const act=$('vc_talk').textContent==='Stop';
   try{const r=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:act?'{"stop":true}':'{"talk":true}'});const j=await r.json();if(!j.ok)throw new Error(j.error);setTimeout(vcPoll,150)}catch(e){msg('vc_msg',e.message,false)}};
 setTimeout(vcPoll,500);
+let WW=null;
+async function wwPoll(){
+  try{const r=await fetch('/api/wakeword');if(r.status===404)return;WW=await r.json()}catch(e){setTimeout(wwPoll,5000);return}
+  $('ww').classList.remove('hide');$('ww_set').classList.toggle('hide',!WW.loaded);
+  $('ww_info').textContent=!WW.loaded?'No wake word is loaded. '+(WW.error&&WW.error!=='no wake word loaded'?'('+WW.error+')':''):!WW.on?`\u201c${WW.phrase}\u201d is switched off.`:!WW.mic_on?`\u201c${WW.phrase}\u201d works once the microphones are on.`:`Say \u201c${WW.phrase}\u201d, then your request. Heard ${WW.count} time${WW.count===1?'':'s'}. Best match in the last 10 seconds: ${Math.round(WW.score*100)} %, needs ${Math.round(WW.cutoff*100)} %.`;
+  if(!$('ww_set').contains(document.activeElement)){$('ww_on').value=WW.on?1:0;$('ww_sens').value=WW.sens;$('ww_chime').value=WW.chime?1:0}
+  setTimeout(wwPoll,document.hidden?10000:1500);
+}
+async function wwSave(){try{const r=await fetch('/api/wakeword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:$('ww_on').value==='1',sens:+$('ww_sens').value,chime:$('ww_chime').value==='1'})});const j=await r.json();msg('ww_msg',j.ok?'Saved.':j.error,j.ok)}catch(e){msg('ww_msg',e.message,false)}}
+['ww_on','ww_sens','ww_chime'].forEach(i=>$(i).onchange=wwSave);
+/* one file for the box (wake.c): "ZWW1", two lengths, CRC-32, description and model, each padded to 16 bytes */
+function wwPack(json,model){
+  const pad=n=>(n+15)&~15,a=new Uint8Array(16+pad(json.length)+pad(model.length)),d=new DataView(a.buffer);
+  a.set([90,87,87,49]);d.setUint32(4,json.length,true);d.setUint32(8,model.length,true);a.set(json,16);a.set(model,16+pad(json.length));
+  let c=~0;for(let i=16;i<a.length;i++){c^=a[i];for(let k=0;k<8;k++)c=c&1?(c>>>1)^0xEDB88320:c>>>1}
+  d.setUint32(12,~c>>>0,true);return a;
+}
+async function wwLoad(files){
+  try{const f=[...files],j=f.find(x=>/\.json$/i.test(x.name)),m=f.find(x=>/\.tflite$/i.test(x.name));if(!j||!m)throw new Error('Choose both files together: the .tflite and the .json.');
+    const js=new Uint8Array(await j.arrayBuffer());JSON.parse(new TextDecoder().decode(js));msg('ww_msg','Loading…');
+    const r=await fetch('/api/wakeword/model',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:wwPack(js,new Uint8Array(await m.arrayBuffer()))});const o=await r.json();if(!o.ok)throw new Error(o.error);msg('ww_msg','Loaded.',true)}
+  catch(e){msg('ww_msg',e.message,false)}
+}
+$('ww_pick').onclick=()=>$('ww_files').click();$('ww_files').onchange=e=>{if(e.target.files.length)wwLoad(e.target.files);e.target.value=''};
+setTimeout(wwPoll,800);
 function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
 async function loadSettings(){C=await api('/api/settings');drawSettings()}

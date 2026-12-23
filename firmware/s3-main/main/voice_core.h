@@ -30,5 +30,6 @@ bool vc_start(const vc_platform_t *p, int port);   /* false: port taken */
 void vc_loop(int wait_ms);                         /* call for ever from one task */
 /* from any task */
 void vc_talk(void);
+void vc_wake(const char *phrase);                  /* the same, started by a wake word */
 void vc_stop(void);
 void vc_get(vc_status_t *o);

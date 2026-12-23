@@ -74,7 +74,7 @@ static bool pkg_load(void)
         ESP_LOGE(TAG, "stored Bluetooth firmware has a bad header");
         return false;
     }
-    static uint8_t buf[1024];
+    static EXT_RAM_BSS_ATTR uint8_t buf[1024];
     uint32_t crc = 0;
     for (size_t off = 0; off < total; ) {
         size_t k = total - off < sizeof(buf) ? total - off : sizeof(buf);
@@ -238,7 +238,7 @@ void btlink_reset(void)
 /* copies one image from the stored package (at pkg_off) to the chip's flash at addr */
 static esp_loader_error_t write_region(esp_loader_t *ld, size_t pkg_off, size_t size, uint32_t addr)
 {
-    static uint8_t block[1024];
+    static EXT_RAM_BSS_ATTR uint8_t block[1024];
     esp_loader_flash_cfg_t fc = { .offset = addr, .image_size = size, .block_size = sizeof(block) };
     esp_loader_error_t e = esp_loader_flash_start(ld, &fc);
     if (e != ESP_LOADER_SUCCESS) return e;

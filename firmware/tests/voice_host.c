@@ -20,4 +20,4 @@ static void st(void){play_end=0;}
 static void state(vc_state_t s){static const char*n[]={"idle","listening","thinking","speaking","error"};vc_status_t v;vc_get(&v);printf("STATE %s said=%ld sum=%u heard=[%s] answer=[%s] error=[%s]\n",n[s],said,sum,v.heard,v.answer,v.error);fflush(stdout);if(s==VC_IDLE||s==VC_ERROR){said=0;sum=0;}}
 int main(int c,char**v){vc_platform_t p={.name="zumungo-streamer-5f09",.friendly="Zumungo Streamer 5F09",.mac="84:C7:BB:6A:5F:08",.version="0.12.0",.product="Streamer-Amp Rev C",.now_ms=ms,.log=lg,.mic=mic,.mic_read=mr,.say=say,.say_left=left,.say_stop=st,.state=state};
  if(!vc_start(&p,atoi(v[1])))return 1;fcntl(0,F_SETFL,O_NONBLOCK);puts("UP");fflush(stdout);
- for(;;){vc_loop(50);char b;while(read(0,&b,1)==1){if(b=='t')vc_talk();if(b=='s')vc_stop();if(b=='q')return 0;}}}
+ for(;;){vc_loop(50);char b;while(read(0,&b,1)==1){if(b=='t')vc_talk();if(b=='w')vc_wake("Hey Zumungo");if(b=='s')vc_stop();if(b=='q')return 0;}}}

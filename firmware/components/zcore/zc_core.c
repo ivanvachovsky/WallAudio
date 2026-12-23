@@ -31,7 +31,7 @@ const int8_t zc_eq_presets[ZC_EQ_CUSTOM][ZC_EQ_BANDS] = {
     {  4,  6,  6,  4,  1,  0,  0,  1,  3,  4 },   /* FSLV: fuller sound at low volume */
 };
 
-static zc_settings_t s_cfg;
+static EXT_RAM_BSS_ATTR zc_settings_t s_cfg;
 static int8_t s_eq_custom[ZC_EQ_BANDS];
 #define EQ_CUSTOM_KEY "eqcustom"
 static SemaphoreHandle_t s_lock;
@@ -168,7 +168,7 @@ static void sanitize(zc_settings_t *c)
 static void load(void)
 {
     nvs_handle_t h;
-    static stored_t st;
+    static EXT_RAM_BSS_ATTR stored_t st;
     size_t sz = sizeof(st);
     defaults(&s_cfg);
     if (nvs_open("zcore", NVS_READONLY, &h) == ESP_OK) {
@@ -196,7 +196,7 @@ static void load(void)
 static esp_err_t save(const zc_settings_t *c)
 {
     nvs_handle_t h;
-    static stored_t st;
+    static EXT_RAM_BSS_ATTR stored_t st;
     st.ver = SETTINGS_VER; st.s = *c;
     esp_err_t e = nvs_open("zcore", NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
@@ -238,7 +238,7 @@ void zc_settings_get(zc_settings_t *out)
 
 esp_err_t zc_settings_set(const zc_settings_t *in)
 {
-    static zc_settings_t old;          /* static: settings are ~1.4 kB, keep them off task stacks */
+    static EXT_RAM_BSS_ATTR zc_settings_t old;          /* static: settings are ~1.4 kB, keep them off task stacks */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     old = s_cfg;
     s_cfg = *in;

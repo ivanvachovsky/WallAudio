@@ -58,7 +58,7 @@ static void supervisor(void *arg)
         low = power_supply_ok(&p) ? 0 : low + 1;
         if (was_on) gpio_intr_enable(PIN_AMP_OTW); else gpio_intr_disable(PIN_AMP_OTW);
 
-        if (!s_wish) {
+        if (!s_wish && !voice_needs_amp()) {
             st = AMP_OFF;
         } else if (st == AMP_FAULT_LOCKED) {
             /* stays locked until switched off, even through a supply dip */

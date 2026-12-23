@@ -25,7 +25,7 @@ class Hub:
         s.c=APIClient('127.0.0.1',PORT,None,client_info='Home Assistant 2026.2',noise_psk=psk); await s.c.connect(login=True)
         s.info=await s.c.device_info(); s.ents=await s.c.list_entities_services()
         s.unsub=s.c.subscribe_voice_assistant(handle_start=s.st,handle_stop=s.sp,handle_audio=s.au,handle_announcement_finished=s.fin); await asyncio.sleep(.1)
-    async def st(s,cid,flags,aset,ww): s.starts+=1; s.flags=flags; s.audio=[]; return 0
+    async def st(s,cid,flags,aset,ww): s.starts+=1; s.ww=ww; s.flags=flags; s.audio=[]; return 0
     async def sp(s,abort): s.stops.append(abort)
     async def au(s,d,*a): s.audio.append(d)
     async def fin(s,m): s.done+=1
@@ -63,6 +63,10 @@ async def main():
     # stop while speaking, then talk again while speaking
     n=len(b.lines); b.send('t'); await b.until('STATE listening',start=n); h.e(E.VOICE_ASSISTANT_STT_END,{'text':'x'}); t=asyncio.create_task(h.answer(pcm*3)); await b.until('STATE speaking',start=n); await asyncio.sleep(.5); b.send('s'); check('stop while it speaks',bool(await b.until('STATE idle',2,start=n))); await t; await asyncio.sleep(.2); check('late sound ignored',not [x for x in b.lines[n:] if 'STATE speaking' in x][1:])
     n=len(b.lines); b.send('t'); check('talk again right after',bool(await b.until('STATE listening',start=n)) and h.starts==6,str(h.starts)); b.send('s'); await b.until('STATE idle',start=n)
+    # started by the wake word; another satellite was faster
+    n=len(b.lines); b.send('w'); await b.until('STATE listening',start=n); await asyncio.sleep(.2); check('wake word named to the Hub',h.ww=='Hey Zumungo' and h.flags==0,repr(h.ww)); h.e(E.VOICE_ASSISTANT_ERROR,{'code':'duplicate_wake_up_detected','message':'x'})
+    check('gives way to another satellite',bool(await b.until('STATE idle',start=n)) and not [x for x in b.lines[n:] if 'STATE error' in x])
+    n=len(b.lines); b.send('t'); await b.until('STATE listening',start=n); await asyncio.sleep(.2); check('Talk button names no wake word',not h.ww,repr(h.ww)); b.send('s'); await b.until('STATE idle',start=n)
     # lost connection while listening
     n=len(b.lines); b.send('t'); await b.until('STATE listening',start=n); await h.c.disconnect(force=True); check('Hub lost while listening','Lost the connection' in await b.until('STATE error',start=n) and any('MIC 0' in x for x in b.lines[n:]))
     # encryption key set by mistake, then plain again; second server takes over

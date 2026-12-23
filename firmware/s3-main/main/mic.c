@@ -44,7 +44,7 @@ static esp_err_t mic_open(void)
     return i2s_channel_enable(s_rx);
 }
 
-esp_err_t mic_record(int16_t *lr, size_t frames, float *l_db, float *r_db)
+static esp_err_t record(int16_t *lr, size_t frames, float *l_db, float *r_db)
 {
     if (!s_on) return ESP_ERR_INVALID_STATE;                       /* never switches them on by itself */
     ESP_RETURN_ON_ERROR(mic_open(), TAG, "open");
@@ -73,7 +73,7 @@ esp_err_t mic_record(int16_t *lr, size_t frames, float *l_db, float *r_db)
     return ESP_OK;
 }
 
-esp_err_t mic_measure(uint32_t ms, float *l_db, float *r_db)
+static esp_err_t measure(uint32_t ms, float *l_db, float *r_db)
 {
     if (!s_on) { mic_power(true); vTaskDelay(pdMS_TO_TICKS(60)); }   /* mic start-up time */
     ESP_RETURN_ON_ERROR(mic_open(), TAG, "open");
@@ -99,11 +99,17 @@ esp_err_t mic_measure(uint32_t ms, float *l_db, float *r_db)
     return ESP_OK;
 }
 
-/* ---------- live voice signal ---------- */
-#define LIVE_N 16384                                     /* 1 s */
-static int16_t *s_live;
-static volatile uint32_t s_lh, s_lt;                     /* written by the microphone task / by the reader */
-static volatile bool s_want;
+/* ---------- live signals ----------
+ * One task reads the microphones whenever somebody listens, and feeds two rings:
+ *   the sentence for the Hub: cleaned, automatic gain (micdsp.c)
+ *   the wake-word detector:   plain sound with a fixed boost, as its models were trained on (tests/ww_host.cc) */
+#define LIVE_N 32768                                     /* 2 s */
+#define WAKE_N 16384                                     /* 1 s */
+static int16_t *s_live, *s_wk;
+static volatile uint32_t s_lh, s_lt, s_wh, s_wt, s_mark, s_lost;
+static volatile bool s_want, s_wake, s_marked;
+static volatile int s_hold;                              /* somebody records: keep off */
+static volatile bool s_reading;
 static TaskHandle_t s_live_task;
 
 static void live_task(void *arg)
@@ -111,29 +117,59 @@ static void live_task(void *arg)
     static micdsp_t d;
     int16_t in[320], out[160];
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!s_want || !s_on || mic_open() != ESP_OK) continue;
+        if (!((s_want || s_wake) && s_on && !s_hold)) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200)); continue; }
+        s_reading = true;
+        if (s_hold || mic_open() != ESP_OK) { s_reading = false; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         size_t got;
         for (int i = 0; i < 40 && i2s_channel_read(s_rx, in, sizeof(in), &got, 0) == ESP_OK && got; i++) { }    /* old sound */
         micdsp_init(&d);
-        while (s_want && s_on) {
+        while ((s_want || s_wake) && s_on && !s_hold) {
             if (i2s_channel_read(s_rx, in, sizeof(in), &got, pdMS_TO_TICKS(200)) != ESP_OK || got != sizeof(in)) continue;
             micdsp_run(&d, in, out, 160);
-            if (s_lh - s_lt > LIVE_N - 160) continue;    /* nobody reads: drop */
-            for (int i = 0; i < 160; i++) s_live[(s_lh + i) & (LIVE_N - 1)] = out[i];
+            if (!s_want || s_lh - s_lt <= LIVE_N - 160) {
+                for (int i = 0; i < 160; i++) s_live[(s_lh + i) & (LIVE_N - 1)] = out[i];
+                __atomic_thread_fence(__ATOMIC_RELEASE);
+                s_lh += 160;
+            }
+            if (!s_wake) continue;
+            if (s_wh - s_wt > WAKE_N - 160) { s_lost++; continue; }
+            for (int i = 0; i < 160; i++) {
+                int v = (in[2 * i] + in[2 * i + 1]) * 8;                       /* average x 16 = +24 dB */
+                s_wk[(s_wh + i) & (WAKE_N - 1)] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+            }
             __atomic_thread_fence(__ATOMIC_RELEASE);
-            s_lh += 160;
+            s_wh += 160;
         }
+        s_reading = false;
     }
 }
 
-void mic_stream(bool on)
+static bool live_ready(void)
 {
     if (!s_live) s_live = heap_caps_malloc(LIVE_N * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_live) return;
-    if (!s_live_task && xTaskCreatePinnedToCoreWithCaps(live_task, "miclive", 5120, NULL, 6, &s_live_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) return;
+    if (!s_wk) s_wk = heap_caps_malloc(WAKE_N * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_live || !s_wk) return false;
+    return s_live_task || xTaskCreatePinnedToCoreWithCaps(live_task, "miclive", 5120, NULL, 6, &s_live_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+}
+
+/* the raw recorder and the live task must not read at the same time */
+static void hold(bool on)
+{
+    if (on) { s_hold++; for (int i = 0; i < 50 && s_reading; i++) vTaskDelay(pdMS_TO_TICKS(10)); } else s_hold--;
+}
+
+void mic_mark(void) { s_mark = s_lh; s_marked = true; }
+
+void mic_stream(bool on)
+{
+    if (on && !live_ready()) return;
+    if (on) {
+        const uint32_t h = s_lh;
+        s_lt = s_marked && h - s_mark < LIVE_N / 2 ? s_mark : h;               /* after a wake word: from its end on */
+    }
+    s_marked = false;
     s_want = on;
-    if (on) { s_lt = s_lh; xTaskNotifyGive(s_live_task); }
+    if (on) xTaskNotifyGive(s_live_task);
 }
 
 int mic_stream_read(int16_t *o, int max)
@@ -145,3 +181,23 @@ int mic_stream_read(int16_t *o, int max)
     s_lt += max;
     return max;
 }
+
+void mic_wake_feed(bool on)
+{
+    if (on == s_wake || (on && !live_ready())) return;
+    if (on) s_wt = s_wh;
+    s_wake = on;
+    if (on) xTaskNotifyGive(s_live_task);
+}
+bool mic_wake_read(int16_t *o)
+{
+    if (s_wh - s_wt < 160) return false;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    for (int i = 0; i < 160; i++) o[i] = s_wk[(s_wt + i) & (WAKE_N - 1)];
+    s_wt += 160;
+    return true;
+}
+uint32_t mic_wake_lost(void) { return s_lost; }
+
+esp_err_t mic_record(int16_t *lr, size_t frames, float *l_db, float *r_db) { hold(true); esp_err_t e = record(lr, frames, l_db, r_db); hold(false); return e; }
+esp_err_t mic_measure(uint32_t ms, float *l_db, float *r_db) { hold(true); esp_err_t e = measure(ms, l_db, r_db); hold(false); return e; }
