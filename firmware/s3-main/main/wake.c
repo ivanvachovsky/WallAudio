@@ -258,6 +258,7 @@ static esp_err_t h_test(httpd_req_t *r)
             float p = ww_feed(s_w, m + i);
             if (p > best) { best = p; where = i; }
             if (p > seg) seg = p;
+            if ((i / 160) % 30 == 29) vTaskDelay(1);                 /* the idle task must run: the watchdog restarts the box otherwise */
             if (i >= LEAD && (i / 160) % 20 == 19) { if (c < 250) c += snprintf(curve + c, sizeof(curve) - c, "%s%d", c ? "," : "", (int)(seg * 100)); seg = 0; }
         }
         ww_reset(s_w);

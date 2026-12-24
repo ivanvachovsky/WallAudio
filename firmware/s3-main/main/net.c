@@ -437,7 +437,7 @@ static void get_state(zc_state_t *s)
     bt_status_t b; btlink_get(&b);
     s->volume = audio_get_volume();
     s->muted = audio_get_mute();
-    s->room_on = amp_state() != AMP_OFF;
+    s->room_on = amp_requested();
     bool spin = !s_radio_on && spin_playing();
     s->source = s_radio_on ? "radio" : ap_sounding() ? "AirPlay" : sp_sounding() ? "Spotify" : dlna_playing() ? "DLNA" : (spin || slim_playing()) ? "Music Assistant" : b.streaming ? "bluetooth" : "idle";
     if (spin) spin_now_playing(s->title, sizeof(s->title), s->artist, sizeof(s->artist), s->album, sizeof(s->album), s->art, sizeof(s->art));
@@ -497,6 +497,18 @@ bool net_mic_saved(void)
 static esp_timer_handle_t s_eq_timer;
 static volatile int s_eq_dir;
 static void eq_step_cb(void *arg) { zc_eq_step(s_eq_dir); }
+/* light style chosen with the keys: shown at once, written to flash when the clicking stops */
+static esp_timer_handle_t s_style_timer;
+static volatile uint8_t s_style_new;
+static void style_cb(void *arg)
+{
+    zc_settings_t *c = malloc(sizeof(*c));
+    if (!c) return;
+    zc_settings_get(c);
+    if (c->light_style != s_style_new) { c->light_style = s_style_new; zc_settings_set(c); zc_notify(); }
+    free(c);
+}
+void net_save_light_style(uint8_t st) { s_style_new = st; esp_timer_stop(s_style_timer); esp_timer_start_once(s_style_timer, 1500000); }
 void net_eq_step(int dir) { s_eq_dir = dir; esp_timer_stop(s_eq_timer); esp_timer_start_once(s_eq_timer, 1000); }   /* writes flash: not on the key task's small stack */
 
 static void set_volume(int v)
@@ -546,7 +558,7 @@ static void apply_settings(const zc_settings_t *c)
     btlink_set_name(name);
     audio_set_max_volume(c->max_volume);
     audio_set_balance(c->balance);
-    leds_set_brightness(c->led_max);
+    ui_set_brightness(c->led_max);
     ui_set_light_style(c->light_style);
     ui_set_eq(c->eq);
     audio_set_eq(c->eq);
@@ -593,6 +605,8 @@ void net_start(void)
     esp_timer_create(&a, &s_save_vol);
     esp_timer_create_args_t q = { .callback = eq_step_cb, .name = "eqstep" };
     esp_timer_create(&q, &s_eq_timer);
+    esp_timer_create_args_t ls = { .callback = style_cb, .name = "lstyle" };
+    esp_timer_create(&ls, &s_style_timer);
     esp_timer_create_args_t m = { .callback = save_mic_cb, .name = "savemic" };
     esp_timer_create(&m, &s_mic_timer);
     esp_timer_create_args_t r = { .callback = do_restart, .name = "restart" };

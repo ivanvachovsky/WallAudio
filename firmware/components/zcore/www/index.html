@@ -238,11 +238,13 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
 <section>
   <h2>Lights</h2>
   <div class="row"><label>Style</label><div class="grow"><select id="light">
-    <option value="0">Normal</option><option value="1">Music pulse: level bar</option>
+    <option value="0">Dark (default)</option><option value="1">Music pulse: level bar</option>
     <option value="2">Music pulse: centre</option><option value="3">Music pulse: soft glow</option>
     <option value="4">Equalizer</option></select></div></div>
   <p class="sub hide" id="lighteq">The line shows the sound curve: bass at the left, treble at the right. Blue is turned down, green is 0, yellow to red is turned up. In this style, hold + or − on the box to step through the sound presets, one every 2 seconds. To use those keys for pairing or the microphones, choose another style or switch the room off.</p>
-  <div class="row"><label>Brightest</label><div class="grow"><input type="range" id="ledmax" min="0" max="100"></div><div id="ledmaxv" style="min-width:44px;text-align:right"></div></div>
+  <div class="row"><label>Brightness</label><div class="grow"><input type="range" id="ledmax" min="0" max="100"></div><div id="ledmaxv" style="min-width:44px;text-align:right"></div></div>
+  <p class="sub">The lights follow the room: brighter by day, dimmer at night. With the room off they are all dark.</p>
+  <p class="sub">On the box: the first click on + or − shows the volume, the next ones change it. Click + twice quickly for the next light style, − twice quickly for dark. With the room off, any press switches it on.</p>
   <div class="row"><label>Presence flash</label><div class="grow"><select id="pflash"><option value="0">Off</option><option value="1">On (setup aid)</option></select></div></div>
   <div class="row"><label>Room empty after</label><div class="grow"><select id="pclear">
     <option>10</option><option>30</option><option>60</option><option>120</option><option>300</option><option>600</option></select></div><span class="sub">s</span></div>

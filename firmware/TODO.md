@@ -79,3 +79,30 @@
 ## 0.13.4 (Dec 23)
 - Chime made audible: two bell notes about as loud as a spoken answer, never below the level of 45 % volume, and held back 0.35 s when the amplifier was asleep.
   Play button on the page.
+
+## Found Dec 23 (second unit, first with plate + plastic buttons)
+- Buttons: both read as pressed permanently once assembled (serial log: "both keys held 10 s at power-up: factory reset", 3 times in a row). The printed key + switch stack has no slack (nub 0.25 on a 1.5 switch in a 1.7 gap). Confirm with the buttons left out and check the 1.7 mm shim stack; then shorten the nub.
+- Firmware: buttons stuck at power-up cause an endless factory-reset loop. Reset once only, then boot normally and report the stuck button on the settings page.
+
+## Wake word, measured Dec 23 with Ivan's voice (13 usable calls at 3 ft / 10 ft / far; box 5F09, model limit 79%)
+- Best scores %: near 97 99 84 41 98, mid 93 97 88, far 96 99 68 44 35. At 79%: 9 of 13; at 60%: 10; at 40%: 12.
+- Loudness (gain x4..x64), step alignment and a longer noise lead-in change almost nothing. Distance is not the cause.
+- Speed is: the same weak recordings stretched to 1.3x length score 93 (was 41), 78 (68), 67 (44), 86 (35). The model wants the phrase said slower.
+- False alarms at 79%: none in 10 h in a quiet room; one event above 25% in the same time.
+- Limit set to 40% on box 5F09 for a trial. If it wakes by mistake: raise it, and either score a slowed copy of the sound as well, or retrain with faster speech and his own recordings.
+- Mic test page: the detector runs between two recordings; switch it off during a scripted test.
+- The detector self-test (/api/wakeword/test) starved the idle task when used back to back: 3 watchdog restarts, box went to safe mode. Fixed in the source (it yields now), goes out with the next release after 0.13.4.
+
+## Heat after reassembly (Dec 23, 11:46 PM, box 5F09, radar just fitted)
+- Nearly idle (volume 5, about 9 W): board 34 -> 66.5 C in 100 s, then the chip's own fault (#1); it never passed 57 C with paste and the plate clamped. Heat path to the plate is lost (washers without a thermal pad?).
+- The room was found off with one over-temperature warning counted: most likely the heat watch running in the browser tab did that. The box itself must do it: room off at 70 C on the board or after repeated warnings, say why on the page and to Zumungo, and stay off until it has cooled.
+
+## Faceplate plastic (Dec 24)
+- Unit .20 carries faceplate B (washers, rimmed radar cover, buttons): works. No thermal pad yet: keep the room off.
+- LED cover v1 slid 1-2 mm sideways (Ivan). v2: 0.3 mm gaps and two posts outside the first and last line LED; play now +-0.25 mm. Buttons unchanged.
+- Black pad v1 was wrong (it would have sat on the capacitors); v2 designed (tools/print_ledcover.py), not printed: needs the TPU brand.
+
+## 0.14.0 (Dec 24): keys and lights as Ivan specified
+- Room off = everything dark, box fully alive. Any press switches it on with volume and settings as they were. First click shows the volume, the next ones change it; bar 10 s, then a 1.5 s fade. Double click +: next light style (shown for 6 s even without music). Double click -: dark. Lights follow the room light (setting = brightness at about 30 lx behind the plastic; the lights' own share on the sensor, 0.28 lx per %, is taken off: measure again with the black pad in).
+- Heat protection in the box: off at 70 C, or on a chip fault above 55 C; back at 50 C. Stuck keys: ignored until released, factory reset only once.
+- tests/keys_test.py: keys and brightness with a simulated finger and clock.

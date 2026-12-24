@@ -18,7 +18,8 @@
 #define BOTH_WINDOW_MS 150
 
 static key_cb_t s_cb;
-static volatile bool s_repeat;
+static volatile bool s_repeat, s_stuck;
+bool keys_stuck(void) { return s_stuck; }
 void keys_set_repeat(bool on) { s_repeat = on; }
 
 static void keys_task(void *arg)
@@ -27,9 +28,11 @@ static void keys_task(void *arg)
     int down_ms = 0;
     bool rep = false;                                /* this press repeats; decided when it reaches 2 s */
     bool both = false, fired = false, used[2] = {false, false};
+    bool seen_up[2] = {false, false};                /* a key that is down from power-up on is stuck: ignored until released */
     for (;;) {
         int raw[2] = { gpio_get_level(PIN_BTN_UP) == 0, gpio_get_level(PIN_BTN_DN) == 0 };
         for (int k = 0; k < 2; k++) {
+            if (!raw[k]) seen_up[k] = true; else if (!seen_up[k]) raw[k] = 0;
             if (raw[k] != stable[k]) { if (++cnt[k] >= DEBOUNCE) { stable[k] = raw[k]; cnt[k] = 0; } }
             else cnt[k] = 0;
         }
@@ -59,6 +62,7 @@ static void keys_task(void *arg)
             }
             down_ms = 0; both = false; fired = false; rep = false;
         }
+        s_stuck = !seen_up[0] || !seen_up[1];
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }
 }

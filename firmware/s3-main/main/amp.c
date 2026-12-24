@@ -3,10 +3,12 @@
  * any fault mutes at once. Order on: DAC unmute, 20 ms, release amp reset. Order off: the reverse.
  * Sleep: 5 minutes without sound put the amplifier in reset (it burns about 7 W just switching); it wakes as soon
  * as a source opens, which is before its first sound, or when sound appears.
+ * Heat: at 70 C on the board next to the chip, or a chip fault above 55 C, it stays off until 50 C.
  * A fault retries after 5 s; 3 faults within 60 s lock the amp off until it is switched off and on again.
  */
 #include "zamp.h"
 #include "board.h"
+#include "zcore.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
@@ -19,6 +21,9 @@ static volatile uint32_t s_faults;
 static int64_t s_fault_t[3];
 static int64_t s_retry_at;
 static volatile uint32_t s_warnings;                 /* CLIP_OTW went low: clipping or heat */
+#define HOT_C        70.0f
+#define HOT_FAULT_C  55.0f
+#define COOL_C       50.0f
 #define SLEEP_US     (5LL * 60 * 1000000)
 #define SOUND_DBFS   -75.0f
 #define FULL_SCALE_V 70.6f                           /* peak volts across a speaker the DAC's full scale asks for */
@@ -44,6 +49,7 @@ static void supervisor(void *arg)
     int64_t last_sound = 0;
     float vavg = 0;
     bool was_open = false;
+    bool hot = false; int hot_n = 0;
     int low = 0;                                     /* readings in a row with the supply out of range */
     for (;;) {
         power_reading_t p;
@@ -58,7 +64,17 @@ static void supervisor(void *arg)
         low = power_supply_ok(&p) ? 0 : low + 1;
         if (was_on) gpio_intr_enable(PIN_AMP_OTW); else gpio_intr_disable(PIN_AMP_OTW);
 
-        if (!s_wish && !voice_needs_amp()) {
+        /* the sensor reads NAN when it is not connected: every comparison is false then */
+        hot_n = p.amp_temp_c >= HOT_C ? hot_n + 1 : 0;
+        if (!hot && (hot_n >= 3 || (was_on && fault && p.amp_temp_c >= HOT_FAULT_C))) {
+            hot = true;
+            ESP_LOGE(TAG, "too hot (%.0f C%s): amplifier off until %.0f C", p.amp_temp_c, fault ? ", and the chip shut down" : "", COOL_C);
+            zc_notify();
+        } else if (hot && !(p.amp_temp_c > COOL_C)) { hot = false; ESP_LOGW(TAG, "cool again (%.0f C)", p.amp_temp_c); zc_notify(); }
+
+        if (hot && (s_wish || voice_needs_amp())) {
+            st = AMP_HOT;
+        } else if (!s_wish && !voice_needs_amp()) {
             st = AMP_OFF;
         } else if (st == AMP_FAULT_LOCKED) {
             /* stays locked until switched off, even through a supply dip */
@@ -129,6 +145,7 @@ const char *amp_state_name(amp_state_t s)
     case AMP_FAULT_RETRY: return "fault, retrying in 5 s";
     case AMP_FAULT_LOCKED: return "fault x3, locked off (switch amp off and on)";
     case AMP_ASLEEP: return "asleep (no sound)";
+    case AMP_HOT: return "too hot, cooling down";
     case AMP_NO_SUPPLY: return "waiting for supply 22-51.5 V";
     }
     return "?";

@@ -22,7 +22,7 @@ void      power_read(power_reading_t *out);
 bool      power_supply_ok(const power_reading_t *r);      /* 22 .. 51.5 V */
 
 /* amp.c — TPA3255 + PCM5102A mute/enable, fault supervision */
-typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY, AMP_ASLEEP } amp_state_t;
+typedef enum { AMP_OFF = 0, AMP_ON, AMP_FAULT_RETRY, AMP_FAULT_LOCKED, AMP_NO_SUPPLY, AMP_ASLEEP, AMP_HOT } amp_state_t;
 esp_err_t   amp_init(void);
 void        amp_request(bool on);        /* user wish; supervisor decides when it is safe */
 bool        amp_requested(void);          /* the room is switched on (one truth for keys, web page, MQTT) */
@@ -68,7 +68,9 @@ void      leds_set(int idx, uint8_t r, uint8_t g, uint8_t b);
 void      leds_fill(uint8_t r, uint8_t g, uint8_t b);
 void      leds_show(void);
 void        leds_even(bool on);          /* keep a mixed colour true at low brightness */
-void      leds_set_brightness(uint8_t pct);   /* global cap, 0..100 */
+void      leds_set_brightness(float pct);     /* 0..100 */
+void      ui_set_brightness(uint8_t pct);     /* the owner's setting: brightness in a normally lit room in the evening */
+bool      keys_stuck(void);                   /* a key has been down since power-up */
 void      leds_bar(int pct, uint8_t r, uint8_t g, uint8_t b);   /* light line as a level bar */
 void      leds_test(void);                    /* walks every LED R, G, B, white */
 
@@ -159,6 +161,7 @@ size_t      diag_mic_copy(int16_t *mono, size_t max, float gain);
 bool        diag_busy(void);             /* recording or playing */
 bool        diag_playing(void);          /* a microphone recording is on the speakers */
 void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */
+void      net_save_light_style(uint8_t style);
 void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */
 void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
 void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */

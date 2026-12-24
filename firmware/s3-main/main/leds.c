@@ -14,7 +14,7 @@ static rmt_channel_handle_t s_chan;
 static rmt_encoder_handle_t s_enc;
 static uint8_t s_rgb[LED_COUNT][3];
 static uint8_t s_grb[LED_COUNT * 3];
-static uint8_t s_bright = 25;                 /* % cap: the bar sits behind black-tinted plastic */
+static volatile int s_bright = 250;           /* 1/1000 of full: the lights sit behind tinted plastic */
 static SemaphoreHandle_t s_lock;
 
 static const rmt_symbol_word_t B0 = { .level0 = 1, .duration0 = 3, .level1 = 0, .duration1 = 9 };
@@ -66,7 +66,7 @@ void leds_fill(uint8_t r, uint8_t g, uint8_t b)
     for (int i = 0; i < LED_COUNT; i++) leds_set(i, r, g, b);
 }
 
-void leds_set_brightness(uint8_t pct) { s_bright = pct > 100 ? 100 : pct; }
+void leds_set_brightness(float pct) { s_bright = pct <= 0 ? 0 : pct > 100 ? 1000 : (int)(pct * 10 + 0.5f); }
 
 /* Even colour at low brightness: with a 15 % cap a channel has only a few steps, so a mixed colour would change
    hue while fading. Neighbouring lights round at different points instead; the eye sees the average. */
@@ -74,8 +74,8 @@ static bool s_even;
 void leds_even(bool on) { s_even = on; }
 static uint8_t scale(int v, int i)
 {
-    static const uint8_t thr[4] = { 12, 62, 37, 87 };
-    return (uint8_t)((v * s_bright + (s_even && v ? thr[i & 3] : 0)) / 100);
+    static const int thr[4] = { 120, 620, 370, 870 };
+    return (uint8_t)((v * s_bright + (s_even && v ? thr[i & 3] : 0)) / 1000);
 }
 
 void leds_show(void)

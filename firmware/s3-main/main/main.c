@@ -29,38 +29,77 @@ static const char *TAG = "main";
 #define AUDIO_RATE 48000
 #define ROOM_NAME "Zumungo Streamer"
 
-static int64_t s_bar_until;        /* show the volume bar until this time */
-static int64_t s_mic_until;        /* show the microphone colour until this time */
+#define BAR_US  10000000LL            /* the volume bar stays this long ... */
+#define FADE_US  1500000LL            /* ... and then fades away */
+#define DOUBLE_US 450000LL            /* release to release of a double click */
+static volatile int64_t s_bar_until;  /* show the volume bar until this time, then fade */
+static volatile int64_t s_mic_until;  /* show the microphone colour until this time */
+static volatile int64_t s_preview_until;   /* a style was just chosen: show it even without music */
+static volatile uint8_t s_light_style;
 
-/* ---------------- keys ---------------- */
+/* ---------------- keys ----------------
+ * room off:  any press switches it on, with everything as it was
+ * + or -:    the first click only shows the volume; clicks while the bar is there change it
+ * + + quickly (no bar): next light style, round and round;   - - quickly: back to dark
+ * held 2 s, both keys: see keys.c */
+static void bar_show(void) { s_bar_until = esp_timer_get_time() + BAR_US; }
+static void style_pick(uint8_t st)
+{
+    s_bar_until = 0;
+    s_preview_until = st ? esp_timer_get_time() + 6000000 : 0;
+    ui_set_light_style(st);
+    net_save_light_style(st);
+    ESP_LOGI(TAG, "light style %u", st);
+}
 static void on_key(key_event_t ev)
 {
-    int v = audio_get_volume();
+    static int64_t click_at; static key_event_t click;            /* a click that may become a double click */
+    const int64_t now = esp_timer_get_time();
+    const int v = audio_get_volume();
+    if (!amp_requested()) {
+        amp_request(true);
+        bar_show();
+        click = ev; click_at = now;
+        ESP_LOGI(TAG, "room on (key)");
+        zc_notify();
+        return;
+    }
+    if (ev == KEY_UP_TAP || ev == KEY_DN_TAP) {
+        if (click_at && click == ev && now - click_at < DOUBLE_US) {
+            click_at = 0;
+            style_pick(ev == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_light_style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_light_style + 1);
+        } else if (now < s_bar_until + FADE_US) {
+            click_at = 0;
+            if (ev == KEY_UP_TAP) audio_set_mute(false);
+            audio_set_volume(ev == KEY_UP_TAP ? v + 5 : v - 5);
+            bar_show();
+            btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
+            net_volume_changed();
+        } else {
+            bar_show();
+            click = ev; click_at = now;
+        }
+        return;
+    }
+    click_at = 0;
     switch (ev) {
-    case KEY_UP_TAP: audio_set_mute(false); audio_set_volume(v + 5); s_bar_until = esp_timer_get_time() + 3000000; break;
-    case KEY_DN_TAP: audio_set_volume(v - 5); s_bar_until = esp_timer_get_time() + 3000000; break;
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
-    case KEY_UP_HOLD: btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
-    case KEY_DN_HOLD: mic_power(!mic_is_on()); if (!mic_is_on()) voice_stop(); net_save_mic(); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = esp_timer_get_time() + 3000000; break;
-    case KEY_UP_REPEAT: net_eq_step(1); return;
-    case KEY_DN_REPEAT: net_eq_step(-1); return;
+    case KEY_UP_HOLD: s_bar_until = 0; btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
+    case KEY_DN_HOLD: s_bar_until = 0; mic_power(!mic_is_on()); if (!mic_is_on()) voice_stop(); net_save_mic(); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = now + 3000000; break;
+    case KEY_UP_REPEAT: s_bar_until = 0; net_eq_step(1); return;
+    case KEY_DN_REPEAT: s_bar_until = 0; net_eq_step(-1); return;
     case KEY_BOTH_HOLD:
-        amp_request(!amp_requested());
-        if (!amp_requested()) { btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop(); }
-        ESP_LOGI(TAG, "room %s (keys)", amp_requested() ? "on" : "off");
+        amp_request(false);
+        btlink_cmd(ZL_CMD_PAUSE); zc_radio_stop();
+        s_bar_until = 0;
+        ESP_LOGI(TAG, "room off (keys)");
         break;
     default: break;
     }
-    if (ev == KEY_UP_TAP || ev == KEY_DN_TAP) {
-        btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
-        net_volume_changed();
-    } else {
-        zc_notify();
-    }
+    zc_notify();
 }
 
 /* ---------------- LED user interface ---------------- */
-static volatile uint8_t s_light_style;
 static int8_t s_eq_db[10];
 static volatile int64_t s_eq_until;              /* show the curve until then, even without music */
 void ui_set_light_style(uint8_t style)
@@ -74,6 +113,34 @@ void ui_set_eq(const int8_t db[10])
 }
 void ui_show_mics(uint32_t ms) { s_mic_until = esp_timer_get_time() + ms * 1000LL; }
 
+/* The lights follow the room: bright by day, dim at night. The owner's setting is what he sees at about 30 lx behind the
+   plastic (a lit room in the evening). The lights shine on the sensor themselves: that part is taken off first. */
+static volatile uint8_t s_led_pct = 15;
+void ui_set_brightness(uint8_t pct) { s_led_pct = pct; }
+static float room_factor(float lux)
+{
+    static const float at[][2] = { { 0, 0.30f }, { 3, 0.40f }, { 10, 0.70f }, { 30, 1.0f }, { 100, 1.8f }, { 300, 3.0f }, { 1000, 5.0f } };
+    const int n = sizeof(at) / sizeof(at[0]);
+    if (!(lux > 0)) return at[0][1];
+    for (int i = 1; i < n; i++) if (lux < at[i][0]) {
+        const float a = log1pf(at[i - 1][0]), b = log1pf(at[i][0]);
+        return at[i - 1][1] + (at[i][1] - at[i - 1][1]) * (log1pf(lux) - a) / (b - a);
+    }
+    return at[n - 1][1];
+}
+#define OWN_LUX 0.28f                                /* lx the status dots add per % of brightness (measured Dec 24) */
+static void follow_room(const sensors_t *s, bool lit, float dt)
+{
+    static float f = 1.0f;
+    static float out = 15;
+    if (s->lux_ok) {
+        const float want = room_factor(s->lux - (lit ? OWN_LUX * out : 0));
+        f += (want - f) * fminf(1.0f, dt / 2.5f);
+    }
+    out = fminf(100.0f, s_led_pct * f);
+    leds_set_brightness(out);
+}
+
 static void ui_task(void *arg)
 {
     int last_vol = -1;
@@ -85,17 +152,23 @@ static void ui_task(void *arg)
         int64_t now = esp_timer_get_time();
         bool room = amp_requested();
         int vol = audio_get_volume();               /* changed from anywhere (page, phone, server): show it too */
-        if (last_vol >= 0 && vol != last_vol && room) s_bar_until = now + 3000000;
+        if (last_vol >= 0 && vol != last_vol && room) bar_show();
         last_vol = vol;
         bt_status_t bt; btlink_get(&bt);
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
         bool blink = (now / 500000) & 1;         /* 1 Hz */
         const int style = s_light_style;
-        bool music = style && room && !audio_get_mute();
+        const bool preview = now < s_preview_until;
+        bool music = style && room && (preview || !audio_get_mute());
         float lv[4]; audio_src_levels(lv);
+        if (preview && lv[0] < -60 && lv[1] < -60) {    /* nothing plays: move the lights as music would */
+            const float t = (now % 60000000) * 1e-6f;
+            lv[0] = -19 + 6 * sinf(5.0f * t); lv[1] = -19 + 6 * sinf(5.0f * t + 1.3f);
+        }
         const int bal = audio_get_balance();
         bool moving = music && light_frame(&show, style, lv[0], lv[1], bal > 0 ? 1.0f - bal / 100.0f : 1.0f, bal < 0 ? 1.0f + bal / 100.0f : 1.0f, (now - prev) / 1e6f, line, LED_LINE_N);
+        follow_room(&s, room, (now - prev) / 1e6f);
         prev = now;
         keys_set_repeat(style == ZC_LIGHT_EQ && room);
         if (style == ZC_LIGHT_EQ) {                  /* the curve, while something plays (and 5 s of silence) or it just changed */
@@ -105,14 +178,19 @@ static void ui_task(void *arg)
         }
 
         leds_fill(0, 0, 0);
+        if (!room) { leds_even(false); leds_show(); vTaskDelay(pdMS_TO_TICKS(50)); continue; }     /* room off: the box works on, in the dark */
+        bool fading = false;
         /* light line, highest priority first */
-        if (a == AMP_FAULT_RETRY || a == AMP_FAULT_LOCKED) {
+        if (a == AMP_FAULT_RETRY || a == AMP_FAULT_LOCKED || a == AMP_HOT) {
             int lvl = (int)(127 + 127 * sinf((now % 100000000) * 4e-6f));
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, lvl, 0, 0);
         } else if (bt.state == ZL_ST_PAIRING) {
             if (blink) for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, 40, 255);
-        } else if (now < s_bar_until) {
-            leds_bar(vol, 255, 255, 255);
+        } else if (now < s_bar_until + FADE_US) {
+            float w = now < s_bar_until ? 1.0f : 1.0f - (now - s_bar_until) / (float)FADE_US;
+            fading = w < 1.0f;
+            w = powf(w < 0 ? 0 : w, 2.2f) * 255;                /* even steps for the eye */
+            if (audio_get_mute()) leds_bar(vol, w, w * 0.63f, 0); else leds_bar(vol, w, w, w);      /* yellow while muted */
         } else if (now < s_mic_until) {              /* otherwise the line stays dark (chosen Dec 22) */
             uint8_t g = mic_is_on() ? 0 : 60, b = mic_is_on() ? 60 : 0;   /* blue listening, green muted */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + i, 0, g, b);
@@ -139,9 +217,9 @@ static void ui_task(void *arg)
         zc_wifi_t w = zc_wifi_state();                   /* green = on Wi-Fi, blinking = connecting, amber blink = setup hotspot */
         if (w == ZC_WIFI_CONNECTED) leds_set(LED_ST_WIFI, 0, 255, 0);
         else if (blink) leds_set(LED_ST_WIFI, w == ZC_WIFI_SETUP ? 255 : 0, w == ZC_WIFI_SETUP ? 140 : 255, 0);
-        leds_even(moving && style == 3);
+        leds_even(fading || (moving && style == 3));
         leds_show();
-        vTaskDelay(pdMS_TO_TICKS(music ? 25 : 50));
+        vTaskDelay(pdMS_TO_TICKS(music || fading ? 25 : 50));
     }
 }
 
@@ -311,7 +389,13 @@ void app_main(void)
     ESP_ERROR_CHECK(power_init());
     ESP_ERROR_CHECK(amp_init());
     if (nvs_flash_init() != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
-    if (keys_both_held_at_boot(10000)) {
+    static RTC_NOINIT_ATTR uint32_t s_reset_once;            /* stuck keys must not reset the box for ever */
+    const bool again = esp_reset_reason() == ESP_RST_SW && s_reset_once == 0x5A52ACE1;
+    s_reset_once = 0;
+    if (again) {
+        ESP_LOGW(TAG, "factory reset done");
+    } else if (keys_both_held_at_boot(10000)) {
+        s_reset_once = 0x5A52ACE1;
         ESP_LOGW(TAG, "both keys held 10 s at power-up: factory reset");
         nvs_flash_erase();
         esp_restart();
