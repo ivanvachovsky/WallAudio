@@ -31,22 +31,26 @@ static const char *TAG = "main";
 
 #define BAR_US  10000000LL            /* the volume bar stays this long ... */
 #define FADE_US  1500000LL            /* ... and then fades away */
-#define DOUBLE_US 450000LL            /* longest pause between quick clicks */
+#define DOUBLE_US 650000LL            /* longest pause between quick clicks */
 static volatile int64_t s_bar_until;  /* show the volume bar until this time, then fade */
 static volatile int64_t s_mic_until;  /* show the microphone colour until this time */
 static volatile int64_t s_preview_until;   /* a style was just chosen: show it even without music */
+static volatile int64_t s_close_at;   /* back to dark: the line closes towards the middle, so that he sees it was understood */
+#define CLOSE_US 700000LL
 static volatile uint8_t s_light_style;
 
 /* ---------------- keys ----------------
  * room off:  any press switches it on, with everything as it was
  * + or -:    the first click only shows the volume; clicks while the bar is there change it
- * + + quickly, and no third click: next light style, round and round;   - - quickly: back to dark.
- *              Works with and without the bar; three or more quick clicks are volume.
+ * + + quickly: next light style, round and round;   - - quickly: back to dark.  At once, with and without the bar.
+ *              If the clicks go on at the same pace it was volume after all: the style goes back. (His own clicks,
+ *              measured: 210 to 450 ms inside a pair, 650 between pairs.)
  * held 2 s, both keys: see keys.c */
 static void bar_show(void) { s_bar_until = esp_timer_get_time() + BAR_US; }
 static void style_pick(uint8_t st)
 {
     s_bar_until = 0;
+    s_close_at = st ? 0 : esp_timer_get_time();
     s_preview_until = st ? esp_timer_get_time() + 6000000 : 0;
     ui_set_light_style(st);
     net_save_light_style(st);
@@ -59,38 +63,28 @@ static void vol_to(int v)
     net_volume_changed();
 }
 /* a run of quick clicks on one key */
-static struct { int n; key_event_t key; int64_t at; int vol; bool mute, bar; } s_run;
-static volatile int64_t s_pair_at;    /* two quick clicks: at this time they become a double click, unless a third one comes */
-static portMUX_TYPE s_key_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool pair_take(int64_t now)    /* the key task and the light task both look */
-{
-    portENTER_CRITICAL(&s_key_mux);
-    const bool t = s_pair_at && now >= s_pair_at;
-    if (t) s_pair_at = 0;
-    portEXIT_CRITICAL(&s_key_mux);
-    return t;
-}
-static void keys_tick(void)           /* from the light task */
-{
-    if (!pair_take(esp_timer_get_time())) return;
-    if (s_run.bar) { vol_to(s_run.vol); audio_set_mute(s_run.mute); }      /* the first click had changed the volume */
-    style_pick(s_run.key == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_light_style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_light_style + 1);
-}
+static struct { int n; key_event_t key; int64_t at, gap; int vol; bool mute, bar; uint8_t style; } s_run;
 static void on_click(key_event_t ev, int64_t now, bool power_on)
 {
-    if (!s_run.n || s_run.key != ev || now - s_run.at >= DOUBLE_US) {
+    const int64_t gap = now - s_run.at;
+    const bool pair_done = s_run.n == 2 && gap > 400000 && gap * 10 > s_run.gap * 13;     /* a clear pause after a pair: a new one begins */
+    if (!s_run.n || s_run.key != ev || gap >= DOUBLE_US || pair_done) {
         s_run.n = 0; s_run.key = ev;
-        s_run.vol = audio_get_volume(); s_run.mute = audio_get_mute();
+        s_run.vol = audio_get_volume(); s_run.mute = audio_get_mute(); s_run.style = s_light_style;
         s_run.bar = !power_on && now < s_bar_until + FADE_US;
     }
-    ESP_LOGI(TAG, "click %c %d", ev == KEY_UP_TAP ? '+' : '-', s_run.n + 1);
-    s_run.at = now;
+    s_run.at = now; s_run.gap = gap;
     s_run.n++;
-    bar_show();
+    ESP_LOGI(TAG, "click %c %d", ev == KEY_UP_TAP ? '+' : '-', s_run.n);
+    if (s_run.n == 2) {
+        if (s_run.bar) { vol_to(s_run.vol); audio_set_mute(s_run.mute); }                  /* the first click had changed the volume */
+        style_pick(ev == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_run.style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_run.style + 1);
+        return;
+    }
     int steps = 1;
+    if (s_run.n == 3) { style_pick(s_run.style); s_preview_until = s_close_at = 0; steps = s_run.bar ? 3 : 2; }
+    bar_show();
     if (s_run.n == 1 && !s_run.bar) return;                                /* only shows the volume */
-    if (s_run.n == 2) { s_pair_at = now + DOUBLE_US; return; }
-    if (s_run.n == 3) { pair_take(INT64_MAX); steps = 2; }                 /* not a double click after all: the second one counts too */
     if (ev == KEY_UP_TAP) audio_set_mute(false);
     vol_to(audio_get_volume() + (ev == KEY_UP_TAP ? 5 : -5) * steps);
 }
@@ -108,7 +102,7 @@ static void on_key(key_event_t ev)
         return;
     }
     if (tap) { on_click(ev, now, false); return; }
-    s_run.n = 0; pair_take(INT64_MAX);
+    s_run.n = 0;
     switch (ev) {
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
     case KEY_UP_HOLD: s_bar_until = 0; btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
@@ -185,7 +179,6 @@ static void ui_task(void *arg)
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
         bool blink = (now / 500000) & 1;         /* 1 Hz */
-        keys_tick();
         const int style = s_light_style;
         const bool preview = now < s_preview_until;
         bool music = style && room && (preview || !audio_get_mute());
@@ -230,6 +223,14 @@ static void ui_task(void *arg)
                 if (vl == 4) { if (blink) leds_set(LED_LINE0 + i, 255, 100, 0); }
                 else leds_set(LED_LINE0 + i, 0, b / 6, b);
             }
+        } else if (s_close_at && now < s_close_at + CLOSE_US) {
+            const float open = 1.0f - (now - s_close_at) / (float)CLOSE_US;      /* 1 .. 0 */
+            for (int i = 0; i < LED_LINE_N; i++) {
+                float w = open * LED_LINE_N / 2 - fabsf(i - (LED_LINE_N - 1) / 2.0f) + 0.5f;
+                w = (w < 0 ? 0 : w > 1 ? 1 : w) * 255;
+                leds_set(LED_LINE0 + i, w, w, w);
+            }
+            fading = true;
         } else if (moving) {                         /* music styles; the line is wired right to left */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + LED_LINE_N - 1 - i, line[i][0], line[i][1], line[i][2]);
         }

@@ -110,3 +110,6 @@
 
 ## 0.14.1 (Dec 24)
 - Double click stopped working after one round: while the volume bar showed, every click was volume and kept the bar alive. Now two quick clicks are always a double click (the volume is put back), one or three and more are volume. Update handler yields.
+
+## 0.14.2 (Dec 24)
+- Double click still missed: Ivan's own clicks are 210 to 450 ms apart (release to release), 650 ms between pairs; the limit was 450 ms and the style came half a second late. Now 650 ms, the style changes at the second click, goes back if the clicks go on evenly (volume), and dark is confirmed by the line closing towards the middle.
