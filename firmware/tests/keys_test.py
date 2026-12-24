@@ -37,7 +37,7 @@ static void ui_set_light_style(uint8_t s){s_light_style=s;}
 /* the finger: list of (down ms, up ms, keys) */
 static struct { int d, u, k; } F[16]; static int nF; static int64_t t0; static int endms; static jmp_buf J;
 static int gpio_get_level(int pin){ int ms=(T-t0)/1000; for(int i=0;i<nF;i++) if((F[i].k>>pin&1)&&ms>=F[i].d&&ms<F[i].u) return 0; return 1; }
-static void vTaskDelay(int ms){ T+=ms*1000; if((T-t0)/1000>=endms) longjmp(J,1); }
+static void vTaskDelay(int ms){ T+=ms*1000; if((T/1000)%50<10) vol_watch(room);   /* the light task, 20 times a second */ if((T-t0)/1000>=endms) longjmp(J,1); }
 ''' + kt + r'''
 static void run(int ms){ s_cb=on_key; t0=T; endms=ms; if(!setjmp(J)) keys_task(NULL); }
 #define P(...) do{ int q[][3]={__VA_ARGS__}; nF=sizeof(q)/sizeof(q[0]); for(int i=0;i<nF;i++){F[i].d=q[i][0];F[i].u=q[i][1];F[i].k=q[i][2];} }while(0)
@@ -55,14 +55,16 @@ int main(void){
  P({200,290,2},{420,510,2}); run(1500); chk("double click -: dark",s_light_style==0&&saved==0&&vol==45);
  /* the case of Dec 24: double clicks while the bar is showing */
  P({200,300,1}); run(1500); chk("bar showing",bar()&&vol==45);
- for(int i=1;i<=6;i++){ if(i%2) {P({200,300,1}); run(1200);} int v0=vol; P({200,290,1},{450,540,1}); run(1500); char b[70]; sprintf(b,"double click %d with the bar: style, volume kept",i); chk(b,s_light_style==(i-1)%4+1&&vol==v0); }
- P({200,300,1}); run(1500); { int v0=vol; P({200,290,1},{450,540,1},{700,790,1},{950,1040,1}); run(2000); chk("four quick clicks with the bar: +20",vol==v0+20&&s_light_style==2); }
+ for(int i=1;i<=6;i++){ if(i%2) {P({200,300,1}); run(1200);} int v0=vol; P({200,290,1},{450,540,1}); run(1500); char b[70]; sprintf(b,"double click %d with the bar: style seen, volume kept",i); chk(b,s_light_style==(i-1)%4+1&&vol==v0&&!bar()); }
+ P({200,300,1}); run(1500); { int v0=vol; P({200,290,1},{450,540,1},{700,790,1},{950,1040,1}); run(2000); chk("even clicks with the bar: +20",vol==v0+20&&s_light_style==2); }
  /* his own clicks, from the box's record of Dec 24, 10:05 (release times) */
+ /* 0.14.2, Dec 24 10:23: style changed eight times, he saw only the volume bar */
+ T+=20000000; ui_set_light_style(2); { int v0=vol; P({0,96,1},{1360,1456,1},{1590,1687,1},{3500,3599,1},{3720,3820,1},{6560,6662,1},{6860,6958,1}); run(8500); chk("his clicks at 10:23: three styles on, all seen",s_light_style==1&&!bar()&&vol==v0); }
  T+=20000000; ui_set_light_style(1); { int v0=vol; P({150,238,2},{600,691,2}); run(1200); chk("his pair, 453 ms: dark at once",s_light_style==0&&vol==v0&&!bar()); }
  T+=20000000; { int v0=vol; ui_set_light_style(1); P({200,290,1},{640,730,1},{1290,1380,1},{1700,1790,1}); run(2200); chk("two pairs 650 ms apart: two styles on",s_light_style==3&&vol==v0); }
  T+=20000000; { int v0=vol; P({200,290,1},{410,500,1},{730,820,1}); run(2000); chk("three quick +, no bar: +10, style as before",s_light_style==3&&vol==v0+10); } ui_set_light_style(2);
  T+=20000000; { int v0=vol; P({200,290,2},{450,540,2},{700,790,2}); run(2000); chk("three quick - without the bar: shows, then -10",vol==v0-10&&s_light_style==2); }
- P({200,290,2},{450,540,2}); { int v0=vol; run(1500); chk("double - with the bar: dark, volume kept",vol==v0&&s_light_style==0); } T+=20000000; vol=45;
+ P({200,290,2},{450,540,2}); { int v0=vol; run(1500); chk("double - with the bar: dark, volume kept",vol==v0&&s_light_style==0); } vol=45; P({0,0,0}); run(300); T+=20000000;
  T+=20000000; P({200,290,1},{1100,1200,1}); run(2000); chk("slow second click is volume",s_light_style==0&&vol==50);
  T+=20000000; P({200,2500,1}); run(3000); chk("+ held: pairing",pairing&&vol==50);
  P({200,2500,2}); run(3000); chk("- held: mics",mic&&vol==50);

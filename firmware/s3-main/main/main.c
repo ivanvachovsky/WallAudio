@@ -51,10 +51,20 @@ static void style_pick(uint8_t st)
 {
     s_bar_until = 0;
     s_close_at = st ? 0 : esp_timer_get_time();
-    s_preview_until = st ? esp_timer_get_time() + 6000000 : 0;
+    s_preview_until = st ? esp_timer_get_time() + 10000000 : 0;
     ui_set_light_style(st);
     net_save_light_style(st);
     ESP_LOGI(TAG, "light style %u", st);
+}
+/* The volume changed, from anywhere (keys, page, phone, server): show it. Not when a double click puts it back: the bar
+   would cover the new style for ten seconds (0.14.1 and 0.14.2 did that). */
+static volatile int64_t s_vol_quiet;
+static void vol_watch(bool room)
+{
+    static int last = -1;
+    const int v = audio_get_volume();
+    if (last >= 0 && v != last && room && esp_timer_get_time() >= s_vol_quiet) bar_show();
+    last = v;
 }
 static void vol_to(int v)
 {
@@ -77,6 +87,7 @@ static void on_click(key_event_t ev, int64_t now, bool power_on)
     s_run.n++;
     ESP_LOGI(TAG, "click %c %d", ev == KEY_UP_TAP ? '+' : '-', s_run.n);
     if (s_run.n == 2) {
+        s_vol_quiet = now + 500000;
         if (s_run.bar) { vol_to(s_run.vol); audio_set_mute(s_run.mute); }                  /* the first click had changed the volume */
         style_pick(ev == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_run.style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_run.style + 1);
         return;
@@ -164,7 +175,6 @@ static void follow_room(const sensors_t *s, bool lit, float dt)
 
 static void ui_task(void *arg)
 {
-    int last_vol = -1;
     static light_t show;
     int64_t heard = 0;
     static uint8_t line[LED_LINE_N][3];
@@ -172,9 +182,8 @@ static void ui_task(void *arg)
     for (;;) {
         int64_t now = esp_timer_get_time();
         bool room = amp_requested();
-        int vol = audio_get_volume();               /* changed from anywhere (page, phone, server): show it too */
-        if (last_vol >= 0 && vol != last_vol && room) bar_show();
-        last_vol = vol;
+        const int vol = audio_get_volume();
+        vol_watch(room);
         bt_status_t bt; btlink_get(&bt);
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
