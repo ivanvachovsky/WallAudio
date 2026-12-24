@@ -133,15 +133,13 @@ static void on_key(key_event_t ev)
 
 /* ---------------- LED user interface ---------------- */
 static int8_t s_eq_db[10];
-static volatile int64_t s_eq_until;              /* show the curve until then, even without music */
 void ui_set_light_style(uint8_t style)
 {
-    if (style == ZC_LIGHT_EQ && s_light_style != style) s_eq_until = esp_timer_get_time() + 10000000;
     s_light_style = style;
 }
 void ui_set_eq(const int8_t db[10])
 {
-    if (memcmp(s_eq_db, db, sizeof(s_eq_db))) { memcpy(s_eq_db, db, sizeof(s_eq_db)); s_eq_until = esp_timer_get_time() + 10000000; }
+    memcpy(s_eq_db, db, sizeof(s_eq_db));
 }
 void ui_show_mics(uint32_t ms) { s_mic_until = esp_timer_get_time() + ms * 1000LL; }
 
@@ -176,7 +174,6 @@ static void follow_room(const sensors_t *s, bool lit, float dt)
 static void ui_task(void *arg)
 {
     static light_t show;
-    int64_t heard = 0;
     static uint8_t line[LED_LINE_N][3];
     int64_t prev = esp_timer_get_time();
     for (;;) {
@@ -201,10 +198,9 @@ static void ui_task(void *arg)
         follow_room(&s, room, (now - prev) / 1e6f);
         prev = now;
         keys_set_repeat(style == ZC_LIGHT_EQ && room);
-        if (style == ZC_LIGHT_EQ) {                  /* the curve, while something plays (and 5 s of silence) or it just changed */
-            if (lv[0] > -60 || lv[1] > -60) heard = now;
-            moving = music && (now < s_eq_until || (heard && now - heard < 5000000));
-            if (moving) light_eq(s_eq_db, line, LED_LINE_N);
+        if (style == ZC_LIGHT_EQ) {                  /* a setting, not music: stays as long as the room is on (Ivan, Dec 24) */
+            moving = room;
+            light_eq(s_eq_db, line, LED_LINE_N);
         }
 
         leds_fill(0, 0, 0);

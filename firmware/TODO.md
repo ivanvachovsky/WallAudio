@@ -116,3 +116,6 @@
 
 ## 0.14.3 (Dec 24)
 - The double clicks of 0.14.2 were recognized (8 of 8 in the record) but not seen: putting the volume back counted as a volume change and brought the bar back over the new style for 10 s. Fixed, and the light task's volume watch is now part of tests/keys_test.py. Style preview without music 10 s.
+
+## 0.14.4 (Dec 24)
+- Equalizer light style stays on as long as the room is on; it needs no music (it went dark after 10 s like the previews).
