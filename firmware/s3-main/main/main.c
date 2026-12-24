@@ -31,7 +31,7 @@ static const char *TAG = "main";
 
 #define BAR_US  10000000LL            /* the volume bar stays this long ... */
 #define FADE_US  1500000LL            /* ... and then fades away */
-#define DOUBLE_US 450000LL            /* release to release of a double click */
+#define DOUBLE_US 450000LL            /* longest pause between quick clicks */
 static volatile int64_t s_bar_until;  /* show the volume bar until this time, then fade */
 static volatile int64_t s_mic_until;  /* show the microphone colour until this time */
 static volatile int64_t s_preview_until;   /* a style was just chosen: show it even without music */
@@ -40,7 +40,8 @@ static volatile uint8_t s_light_style;
 /* ---------------- keys ----------------
  * room off:  any press switches it on, with everything as it was
  * + or -:    the first click only shows the volume; clicks while the bar is there change it
- * + + quickly (no bar): next light style, round and round;   - - quickly: back to dark
+ * + + quickly, and no third click: next light style, round and round;   - - quickly: back to dark.
+ *              Works with and without the bar; three or more quick clicks are volume.
  * held 2 s, both keys: see keys.c */
 static void bar_show(void) { s_bar_until = esp_timer_get_time() + BAR_US; }
 static void style_pick(uint8_t st)
@@ -51,37 +52,63 @@ static void style_pick(uint8_t st)
     net_save_light_style(st);
     ESP_LOGI(TAG, "light style %u", st);
 }
+static void vol_to(int v)
+{
+    audio_set_volume(v);
+    btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
+    net_volume_changed();
+}
+/* a run of quick clicks on one key */
+static struct { int n; key_event_t key; int64_t at; int vol; bool mute, bar; } s_run;
+static volatile int64_t s_pair_at;    /* two quick clicks: at this time they become a double click, unless a third one comes */
+static portMUX_TYPE s_key_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool pair_take(int64_t now)    /* the key task and the light task both look */
+{
+    portENTER_CRITICAL(&s_key_mux);
+    const bool t = s_pair_at && now >= s_pair_at;
+    if (t) s_pair_at = 0;
+    portEXIT_CRITICAL(&s_key_mux);
+    return t;
+}
+static void keys_tick(void)           /* from the light task */
+{
+    if (!pair_take(esp_timer_get_time())) return;
+    if (s_run.bar) { vol_to(s_run.vol); audio_set_mute(s_run.mute); }      /* the first click had changed the volume */
+    style_pick(s_run.key == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_light_style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_light_style + 1);
+}
+static void on_click(key_event_t ev, int64_t now, bool power_on)
+{
+    if (!s_run.n || s_run.key != ev || now - s_run.at >= DOUBLE_US) {
+        s_run.n = 0; s_run.key = ev;
+        s_run.vol = audio_get_volume(); s_run.mute = audio_get_mute();
+        s_run.bar = !power_on && now < s_bar_until + FADE_US;
+    }
+    ESP_LOGI(TAG, "click %c %d", ev == KEY_UP_TAP ? '+' : '-', s_run.n + 1);
+    s_run.at = now;
+    s_run.n++;
+    bar_show();
+    int steps = 1;
+    if (s_run.n == 1 && !s_run.bar) return;                                /* only shows the volume */
+    if (s_run.n == 2) { s_pair_at = now + DOUBLE_US; return; }
+    if (s_run.n == 3) { pair_take(INT64_MAX); steps = 2; }                 /* not a double click after all: the second one counts too */
+    if (ev == KEY_UP_TAP) audio_set_mute(false);
+    vol_to(audio_get_volume() + (ev == KEY_UP_TAP ? 5 : -5) * steps);
+}
 static void on_key(key_event_t ev)
 {
-    static int64_t click_at; static key_event_t click;            /* a click that may become a double click */
     const int64_t now = esp_timer_get_time();
-    const int v = audio_get_volume();
+    const bool tap = ev == KEY_UP_TAP || ev == KEY_DN_TAP;
     if (!amp_requested()) {
         amp_request(true);
         bar_show();
-        click = ev; click_at = now;
+        s_run.n = 0;
         ESP_LOGI(TAG, "room on (key)");
+        if (tap) on_click(ev, now, true);
         zc_notify();
         return;
     }
-    if (ev == KEY_UP_TAP || ev == KEY_DN_TAP) {
-        if (click_at && click == ev && now - click_at < DOUBLE_US) {
-            click_at = 0;
-            style_pick(ev == KEY_DN_TAP ? ZC_LIGHT_NORMAL : s_light_style >= ZC_LIGHT_EQ ? ZC_LIGHT_PULSE_BAR : s_light_style + 1);
-        } else if (now < s_bar_until + FADE_US) {
-            click_at = 0;
-            if (ev == KEY_UP_TAP) audio_set_mute(false);
-            audio_set_volume(ev == KEY_UP_TAP ? v + 5 : v - 5);
-            bar_show();
-            btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
-            net_volume_changed();
-        } else {
-            bar_show();
-            click = ev; click_at = now;
-        }
-        return;
-    }
-    click_at = 0;
+    if (tap) { on_click(ev, now, false); return; }
+    s_run.n = 0; pair_take(INT64_MAX);
     switch (ev) {
     case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
     case KEY_UP_HOLD: s_bar_until = 0; btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
@@ -158,6 +185,7 @@ static void ui_task(void *arg)
         sensors_t s; sensors_get(&s);
         amp_state_t a = amp_state();
         bool blink = (now / 500000) & 1;         /* 1 Hz */
+        keys_tick();
         const int style = s_light_style;
         const bool preview = now < s_preview_until;
         bool music = style && room && (preview || !audio_get_mute());

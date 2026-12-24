@@ -106,3 +106,7 @@
 - Room off = everything dark, box fully alive. Any press switches it on with volume and settings as they were. First click shows the volume, the next ones change it; bar 10 s, then a 1.5 s fade. Double click +: next light style (shown for 6 s even without music). Double click -: dark. Lights follow the room light (setting = brightness at about 30 lx behind the plastic; the lights' own share on the sensor, 0.28 lx per %, is taken off: measure again with the black pad in).
 - Heat protection in the box: off at 70 C, or on a chip fault above 55 C; back at 50 C. Stuck keys: ignored until released, factory reset only once.
 - tests/keys_test.py: keys and brightness with a simulated finger and clock.
+- Installing 0.14.0 over 0.13.4 with the wake word listening ended in a watchdog restart half-way (old firmware kept, no harm); worked with the wake word switched off. The update handler now yields: goes out with the next release.
+
+## 0.14.1 (Dec 24)
+- Double click stopped working after one round: while the volume bar showed, every click was volume and kept the bar alive. Now two quick clicks are always a double click (the volume is put back), one or three and more are volume. Update handler yields.

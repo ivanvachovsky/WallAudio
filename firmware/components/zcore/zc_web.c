@@ -504,10 +504,12 @@ static esp_err_t h_update(httpd_req_t *r)
     esp_ota_handle_t h;
     if (esp_ota_begin(slot, r->content_len, &h) != ESP_OK) { free(buf); return send_err(r, "500 Internal Server Error", "could not start"); }
     ESP_LOGW(TAG, "receiving firmware, %d bytes", left);
+    unsigned chunks = 0;
     for (;;) {
         if (esp_ota_write(h, buf, n) != ESP_OK) { free(buf); esp_ota_abort(h); return send_err(r, "500 Internal Server Error", "write failed"); }
         left -= n;
         if (left <= 0) break;
+        if (++chunks % 16 == 0) vTaskDelay(1);                /* or the idle task starves and the watchdog restarts the box */
         do { n = httpd_req_recv(r, buf, left < 4096 ? left : 4096); } while (n == HTTPD_SOCK_ERR_TIMEOUT);
         if (n <= 0) { free(buf); esp_ota_abort(h); return ESP_FAIL; }
     }
