@@ -100,7 +100,7 @@
 ## Faceplate plastic (Dec 24)
 - Unit .20 carries faceplate B (washers, rimmed radar cover, buttons): works. No thermal pad yet: keep the room off.
 - LED cover v1 slid 1-2 mm sideways (Ivan). v2: 0.3 mm gaps and two posts outside the first and last line LED; play now +-0.25 mm. Buttons unchanged.
-- Black pad v1 was wrong (it would have sat on the capacitors); v2 designed (tools/print_ledcover.py), not printed: needs the TPU brand.
+- Black pad v1 was wrong (it would have sat on the capacitors); v2 (tools/print_ledcover.py) printed in Bambu TPU 95A HF black and tested Dec 24: fits. TPU goes to the left nozzle from the external spool, never through the AMS.
 
 ## 0.14.0 (Dec 24): keys and lights as Ivan specified
 - Room off = everything dark, box fully alive. Any press switches it on with volume and settings as they were. First click shows the volume, the next ones change it; bar 10 s, then a 1.5 s fade. Double click +: next light style (shown for 6 s even without music). Double click -: dark. Lights follow the room light (setting = brightness at about 30 lx behind the plastic; the lights' own share on the sensor, 0.28 lx per %, is taken off: measure again with the black pad in).
@@ -119,3 +119,32 @@
 
 ## 0.14.4 (Dec 24)
 - Equalizer light style stays on as long as the room is on; it needs no music (it went dark after 10 s like the previews).
+
+## Light sensor behind the plastic (Dec 24)
+- With the soft pad in, the lights no longer shine on the sensor (OWN_LUX about 0), but the 1.6 mm hole gives it a narrow view: 26 lx by day, 18 to 468 when somebody moves in front. LED cover v3: closed 0.6 mm translucent window instead of the hole.
+- After v3 is fitted: measure against a real meter, build the factor in (all units have the same plastic) with a correction field on the settings page, move the brightness curve to true lux (the old anchor 30 was about 90 real), set OWN_LUX again.
+
+## Heat test, box .20 with ARCTIC TP-3 1.0 mm and printed 1.7 mm washers (Dec 24, 9:10 PM)
+- First try: chip fault at once, 3 times, at 42 C: a connector was not seated (Ivan fixed it). Then no faults.
+- Idle, volume 5, 7 to 8 W, open on the bench: board 28 -> 45.5 C in 90 s, 62 C at 7 min, 66.6 C at 11 min, heading for about 70. Faceplate only lukewarm; the SHT40 next to it read 66 C. So the heat stays in the board: pad hardly pressed. Suspect the board bows away from the plate in the middle (screws only at the corners; radar rim, pad rings and buttons push it off) and the chip is lower than 1.2 mm. Next: look at the pad imprint; 1.5 mm pad if it shows light contact.
+- The room temperature reading (SHT40) is useless when the amplifier heats the board: needs thinking.
+
+## Dull sound, measured Dec 24, 10 PM (Bluetooth, EQ Flat, volume 53)
+- Digital path is right: stereo (correlation 0.6 to 0.7 on a stereo song, 1.000 on an old mono one), DEMP and FLT tied low.
+- With the mono song, own left microphone against the output, 125 / 200 / 315 / 500 Hz: both speakers 9 18 28 27, left alone 13 25 32 31, right alone 9 15 28 25 dB. Both together are quieter than one alone: the two speakers work against each other. Likely one speaker's + and - swapped (or a channel inverted on the board: check with a meter / battery if swapping one speaker does not cure it).
+- Right microphone is about 40 dB quieter than the left one on this unit with faceplate B: hole or sound path blocked? Raise after the sound is settled.
+- Settled temperature: 62 C on the board at 7.5 W, screws tightened with a tool; plate almost too hot to touch. Next: 36 V supply test.
+
+## Dull sound, second look (Dec 24, 10:50 PM): earlier microphone figures are void
+- The LEFT microphone of .20 gives garbage: -7 dBFS all the time, clipped, average -17853, also in silence. The figures of 10 PM came from it and prove nothing. The RIGHT one is healthy (-79 dBFS in silence, not "40 dB too quiet").
+- Right microphone, tones 160 / 250 / 400 Hz, volume 43: left -57.1 -63.8 -61.9, right -52.3 -58.6 -57.2, both -57.7 -61.6 -63.7 dB. Angle between the speakers 155 / 137 / 163 degrees: opposite polarity, now on valid data (as wired at 10:38 PM).
+- Distortion, left speaker, 1 kHz: second harmonic 67 dB below the tone (0.04 %). Right speaker not measured: the recorder failed while a tone played ("microphone recording failed", mic.c record(), i2s read), also with the wake word off. To fix.
+- Wake word averages both microphones: with the left one broken it is deaf on this unit. Self-check wanted: spot a dead or stuck microphone, warn on the page and use the good one alone.
+- Left microphone: was fine Dec 23 (within 1 dB). Check soft pad / plastic pressing on it, joint, data line.
+
+## Plastic and microphones, settled (Dec 25)
+- Dec 24, 11 PM: left microphone healthy again with the black pad v2 left out. Its stiff ring pressed on the board behind the microphone (or a string of plastic in its 2 mm hole). Speakers after Ivan's swap: opposite polarity, proven with docs/test/polarity.mp3 (7 tones, both the same way 1 to 17 dB weaker than one turned round): original wiring was right, swap to be undone. The first cause of the dull sound is still open.
+- Pad v3 + LED cover v4 (print_ledcover4.py), a matching pair: pad thinner than the gap, six bending strips, nothing on the board within 4 mm of a microphone, whole status LEDs free, funnels, window for the light sensor. Fitted Dec 25: both microphones within 1 dB, "Hey Zumungo" heard, presence light white again (was purple: v2 hole). Pads v2 (7) are scrap.
+- Radar cover stays 3.7 mm (half a wave at 24 GHz): thinner reflects more. Ivan agreed.
+- To do: left microphone again when hot; lux calibration behind the new window; 5 sets of pad v3 and cover v4.
+- NO firmware workaround for a bad microphone (Ivan: do not hide faulty hardware).

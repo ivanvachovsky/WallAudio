@@ -49,8 +49,7 @@ static esp_err_t record(int16_t *lr, size_t frames, float *l_db, float *r_db)
     if (!s_on) return ESP_ERR_INVALID_STATE;                       /* never switches them on by itself */
     ESP_RETURN_ON_ERROR(mic_open(), TAG, "open");
     const size_t blk = 160;                                       /* 10 ms */
-    int16_t *b = heap_caps_malloc(blk * 2 * sizeof(int16_t), MALLOC_CAP_INTERNAL);
-    if (!b) return ESP_ERR_NO_MEM;
+    static int16_t b[160 * 2];                                    /* own memory: the heap may be empty while music streams in */
     size_t done = 0; int skip = 30;                                /* 0.3 s: filters settle */
     esp_err_t e = ESP_OK;
     double s[2] = { 0, 0 }, m[2] = { 0, 0 };
@@ -64,7 +63,6 @@ static esp_err_t record(int16_t *lr, size_t frames, float *l_db, float *r_db)
         for (size_t i = 0; i < n * 2; i++) { m[i & 1] += b[i]; s[i & 1] += (double)b[i] * b[i]; }
         done += n;
     }
-    free(b);
     if (e != ESP_OK) return e;
     for (int k = 0; k < 2; k++) {
         double v = s[k] / done - (m[k] / done) * (m[k] / done);

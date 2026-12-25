@@ -108,7 +108,7 @@ static void wipe(void)                    /* with s_lock */
     s_len = 0;
 }
 
-static void rec_task(void *arg)
+static void rec_once(void)
 {
     const uint32_t rate = s_mics ? 16000 : audio_rate();
     const size_t frames = (size_t)rate * (s_mics ? 5 : 3);
@@ -141,8 +141,11 @@ static void rec_task(void *arg)
     ESP_LOGI(TAG, "%s recording %s: left %.1f dB, right %.1f dB", s_mics ? "microphone" : "output", ok ? "ready" : "failed", s_l_db, s_r_db);
     while (ok && (s_play || esp_timer_get_time() - s_done_at < KEEP_US) && s_done_at) vTaskDelay(pdMS_TO_TICKS(500));
     if (ok) { xSemaphoreTake(s_lock, portMAX_DELAY); wipe(); xSemaphoreGive(s_lock); s_state = D_NONE; }
-    vTaskDeleteWithCaps(NULL);
 }
+
+/* made once at the start: while music streams in there may be no memory left to make a task */
+static TaskHandle_t s_rec;
+static void rec_task(void *arg) { for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); rec_once(); } }
 
 static esp_err_t h_get(httpd_req_t *r)
 {
@@ -230,10 +233,8 @@ static esp_err_t h_post(httpd_req_t *r)
     s_mics = mics;
     s_state = D_RECORDING;
     if (mics) ui_show_mics(6000);
-    if (xTaskCreatePinnedToCoreWithCaps(rec_task, "diag", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-        s_state = D_FAILED;
-        return bad(r, "500 Internal Server Error", "no memory");
-    }
+    if (!s_rec) { s_state = D_FAILED; return bad(r, "500 Internal Server Error", "no memory"); }
+    xTaskNotifyGive(s_rec);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, "{\"ok\":true}");
 }
@@ -248,5 +249,6 @@ static void reg_task(void *arg)
 void diag_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
+    if (xTaskCreatePinnedToCoreWithCaps(rec_task, "diag", 4096, NULL, 5, &s_rec, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) s_rec = NULL;
     xTaskCreate(reg_task, "diagreg", 2560, NULL, 3, NULL);
 }
