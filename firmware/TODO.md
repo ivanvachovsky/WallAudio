@@ -148,3 +148,10 @@
 - Radar cover stays 3.7 mm (half a wave at 24 GHz): thinner reflects more. Ivan agreed.
 - To do: left microphone again when hot; lux calibration behind the new window; 5 sets of pad v3 and cover v4.
 - NO firmware workaround for a bad microphone (Ivan: do not hide faulty hardware).
+
+## Full sound test, box .20 (Dec 25, 3:15 to 3:42 PM), report: claude.ai/artifact/D7SH814uLQtbFdJvcc58Y9
+- Speakers and amplifier healthy: 100 Hz to 7 kHz within 6 dB, little below 80 Hz; THD under 1.4 % (vol 70) and 3 % (vol 88) above 80 Hz; limiter never acted; 64.6 C after 4 min at volume 80; polarity right (as wired at 3:02 PM).
+- LEFT MICROPHONE (U6) FAILS HOT, also with pad v3: cold -86 dB in silence, at 61 C -7 dB garbage, after a restart -43 dB and 5 to 18 dB less sensitive. The pad was not the cause. Check U6 joints; try unit .2 hot. No firmware workaround.
+- Web radio with a fast server uses up the internal memory (23 bytes free; 64 dynamic Wi-Fi RX buffers + 64 kB TCP window): gaps in the sound, mDNS errors. To fix: smaller window / fewer buffers for the radio, keep a reserve.
+- 0.14.5: the recorder needs no memory while music streams in. A restart in the first minutes after an update rolls back to the old version (by design; do not restart before it is confirmed).
+- Radio player runs up to 600 ppm fast when the server sends faster than real time (servo): look at it.
