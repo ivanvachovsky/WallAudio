@@ -5,7 +5,7 @@
  *
  * Topics:  zumungo/<id>/status    online / offline (retained, last will)
  *          zumungo/<id>/state     JSON with everything (retained)
- *          zumungo/<id>/<x>/set   commands: volume, mute, room, eq, radio, bt_pair
+ *          zumungo/<id>/<x>/set   commands: volume, mute, room, eq, eq_31 ... eq_16000, radio, bt_pair
  */
 #include <string.h>
 #include <stdio.h>
@@ -90,7 +90,7 @@ static cJSON *with(const char *k1, const char *v1, const char *k2, const char *v
 
 static void cmd_topic(cJSON *j, const char *x)
 {
-    char t[64]; snprintf(t, sizeof(t), "%s/%s/set", s_base, x);
+    char t[96]; snprintf(t, sizeof(t), "%s/%s/set", s_base, x);
     cJSON_AddStringToObject(j, "command_topic", t);
 }
 
@@ -148,6 +148,19 @@ static void announce_all(void)
     cJSON *o = cJSON_AddArrayToObject(j, "options");
     for (int i = 0; i <= ZC_EQ_CUSTOM; i++) cJSON_AddItemToArray(o, cJSON_CreateString(zc_eq_names[i]));
     announce("select", "eq", "Sound (EQ)", j);
+
+    for (int i = 0; i < ZC_EQ_BANDS; i++) {          /* one slider for each band; "dB" and the frequency in the name tell a card what they are */
+        char obj[16], label[24], tmpl[48];
+        snprintf(obj, sizeof(obj), "eq_%u", (unsigned)zc_eq_freqs[i]);
+        snprintf(label, sizeof(label), "EQ %u Hz", (unsigned)zc_eq_freqs[i]);
+        snprintf(tmpl, sizeof(tmpl), "{{ value_json.%s }}", obj);
+        j = with("value_template", tmpl, "unit_of_measurement", "dB");
+        cmd_topic(j, obj);
+        cJSON_AddNumberToObject(j, "min", -12); cJSON_AddNumberToObject(j, "max", 12); cJSON_AddNumberToObject(j, "step", 1);
+        cJSON_AddStringToObject(j, "mode", "slider");
+        cJSON_AddStringToObject(j, "icon", "mdi:equalizer");
+        announce("number", obj, label, j);
+    }
 
     j = with("value_template", "{{ value_json.radio }}", "icon", "mdi:radio");
     cmd_topic(j, "radio");
@@ -222,6 +235,10 @@ static void publish_state(void)
     cJSON_AddStringToObject(j, "muted", st.muted ? "ON" : "OFF");
     cJSON_AddStringToObject(j, "room_on", st.room_on ? "ON" : "OFF");
     cJSON_AddStringToObject(j, "eq", zc_eq_names[c->eq_preset]);
+    for (int i = 0; i < ZC_EQ_BANDS; i++) {                  /* the curve in use, so a preset moves the sliders too */
+        char k[16]; snprintf(k, sizeof(k), "eq_%u", (unsigned)zc_eq_freqs[i]);
+        cJSON_AddNumberToObject(j, k, c->eq[i]);
+    }
     cJSON_AddNumberToObject(j, "balance", c->balance);
     cJSON_AddNumberToObject(j, "max_volume", c->max_volume);
     char radio[48] = "Off";
@@ -311,6 +328,23 @@ static void on_command(const char *what, const char *v)
             zc_settings_get(c);
             c->eq_preset = i;                                 /* "Custom" keeps the saved custom bands */
             zc_settings_set(c);
+            free(c);
+            break;
+        }
+    } else if (!strncmp(what, "eq_", 3)) {                    /* one band: "eq_1000" = -3 */
+        char *end; const long f = strtol(what + 3, NULL, 10);
+        float w = strtof(v, &end);
+        if (end == v || !(w >= -100 && w <= 100)) return;
+        int db = (int)(w + (w < 0 ? -0.5f : 0.5f));
+        db = db < -12 ? -12 : db > 12 ? 12 : db;
+        for (int i = 0; i < ZC_EQ_BANDS; i++) {
+            if (zc_eq_freqs[i] != f) continue;
+            zc_settings_t *c = malloc(sizeof(*c));
+            if (!c) return;
+            zc_settings_get(c);
+            /* Already there: nothing to do. zc_settings_set() takes "Custom with the same curve" for "back to the saved
+               Custom curve", so setting a band to the value it has would replace the other nine. */
+            if (c->eq[i] != db) { c->eq[i] = (int8_t)db; c->eq_preset = ZC_EQ_CUSTOM; zc_settings_set(c); }
             free(c);
             break;
         }

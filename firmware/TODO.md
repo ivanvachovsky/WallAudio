@@ -184,3 +184,4 @@
 - LATER: ideas he may want: "Hey Zumungo, pause" (brief for Zumungo), radar pause when the room is empty.
 - 0.15.5 tried by Ivan: "works". 0.15.6: key lights purple while paused (blue on, dark room off, yellow muted, purple paused). Muted wins over paused. Sendspin does not tell pause from "queue finished", so a finished queue is purple too.
 - 0.15.7: Auto input level for Internet radio only. Everything else 0 dB unless set by hand (Ivan: Lohengrin prelude lost its quiet parts at -4.2 dB, learned from louder songs).
+- 0.15.8 (handoff from the Zumungo music session): 10 "EQ <f> Hz" dB sliders over MQTT, eq_<f> in the state, <base>/eq_<f>/set. Designing a curve no longer uses doubles and sines (was 128 ms on core 0 at top priority: the music skipped at every sound change). 9,000 curves compared with the old way: at most 0.12 dB apart at a slider, 0.48 dB anywhere.

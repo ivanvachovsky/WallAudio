@@ -35,43 +35,58 @@ float eq_response(const eq_design_t *d, float f, float fs)
     return (float)g;
 }
 
+/* The same filter seen from its analogue original: with x = tan(w/2) / tan(w0/2) and A = 10^(gain/40),
+   |H|^2 = ((1-x^2)^2 + (x A/Q)^2) / ((1-x^2)^2 + (x/(A Q))^2).  No sines, no doubles (the chip does those in software):
+   designing a curve took 128 ms that way, and the music skipped each time the sound was changed. */
+static inline float mag2(float x, float a2)
+{
+    const float y = x * x, d = (1 - y) * (1 - y), q = y / (EQ_Q * EQ_Q);
+    return (d + q * a2) / (d + q / a2);
+}
+
 void eq_design(eq_design_t *d, const int8_t db[EQ_BANDS], float fs)
 {
     memset(d, 0, sizeof(*d));
     d->bypass = true;
     int n = 0;
-    for (int k = 0; k < EQ_BANDS; k++) if (db[k] && eq_band_hz[k] < fs * 0.45f) n++;
-    if (!n) { d->peak = 1.0f; return; }
+    float t[EQ_BANDS];                                               /* tan(w0/2) of every band */
+    for (int k = 0; k < EQ_BANDS; k++) {
+        d->used[k] = eq_band_hz[k] < fs * 0.45f;
+        if (d->used[k] && db[k]) n++;
+        t[k] = tanf((float)M_PI * eq_band_hz[k] / fs);
+    }
+    if (!n) { memset(d->used, 0, sizeof(d->used)); d->peak = 1.0f; return; }
     d->bypass = false;
     /* Neighbouring bands overlap, so plain filters overshoot the sliders (all at +12 gives +18 dB).
        Adjust each filter's own gain until the whole curve meets every slider at its band centre. */
-    float g[EQ_BANDS];
+    float g[EQ_BANDS], a2[EQ_BANDS];
     for (int k = 0; k < EQ_BANDS; k++) g[k] = db[k];
     for (int it = 0; it < 40; it++) {
-        for (int k = 0; k < EQ_BANDS; k++) {
-            d->used[k] = eq_band_hz[k] < fs * 0.45f;
-            if (d->used[k]) peaking(&d->c[k], eq_band_hz[k], g[k], fs);
-        }
+        for (int k = 0; k < EQ_BANDS; k++) a2[k] = powf(10.0f, g[k] / 20.0f);
         float worst = 0;
         for (int k = 0; k < EQ_BANDS; k++) {
             if (!d->used[k]) continue;
-            float err = db[k] - 20.0f * log10f(eq_response(d, eq_band_hz[k], fs));
+            float m = 1;
+            for (int i = 0; i < EQ_BANDS; i++) if (d->used[i]) m *= mag2(t[k] / t[i], a2[i]);
+            float err = db[k] - 10.0f * log10f(m);
             g[k] += err;
             if (g[k] > 24) g[k] = 24; else if (g[k] < -24) g[k] = -24;
             if (fabsf(err) > worst) worst = fabsf(err);
         }
         if (worst < 0.05f) break;
     }
-    for (int k = 0; k < EQ_BANDS; k++) if (d->used[k]) peaking(&d->c[k], eq_band_hz[k], g[k], fs);
+    for (int k = 0; k < EQ_BANDS; k++) { a2[k] = powf(10.0f, g[k] / 20.0f); if (d->used[k]) peaking(&d->c[k], eq_band_hz[k], g[k], fs); }
     /* the loudest point of the whole curve: sets how much headroom a boost needs */
     float pk = 1.0f;
     for (int i = 0; i <= 240; i++) {
         float f = 20.0f * powf(1000.0f, i / 240.0f);              /* 20 Hz .. 20 kHz, 240 points */
         if (f >= fs * 0.49f) break;
-        float gg = eq_response(d, f, fs);
-        if (gg > pk) pk = gg;
+        const float x = tanf((float)M_PI * f / fs);
+        float m = 1;
+        for (int k = 0; k < EQ_BANDS; k++) if (d->used[k]) m *= mag2(x / t[k], a2[k]);
+        if (m > pk) pk = m;
     }
-    d->peak = pk;
+    d->peak = sqrtf(pk);
 }
 
 void eq_process(const eq_design_t *d, eq_state_t st[EQ_BANDS], float *lr, size_t frames)
