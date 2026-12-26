@@ -137,7 +137,7 @@ static void on_frame(uint8_t type, const uint8_t *p, size_t n, void *ctx)
     case ZL_LOG: {
         char line[ZLINK_MAX_PAYLOAD + 1];
         copy_str(line, sizeof(line), p, n);
-        ESP_LOGI("bt-chip", "%s", line);
+        if (!(strstr(line, "(good)") && strstr(line, " 0 dropped, 0 ran dry"))) ESP_LOGI("bt-chip", "%s", line);     /* every 30 s, all well: not kept */
         notify = false;
         break;
     }

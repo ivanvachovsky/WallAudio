@@ -94,7 +94,7 @@ static void recent_task(void *arg)
     int64_t since = 0;
     bool done = false;
     for (;;) {
-        for (int i = 0; i < 20; i++) { vTaskDelay(pdMS_TO_TICKS(100)); zc_flush(false); zc_recent_flush(false); }     /* catches the gap between two songs */
+        for (int i = 0; i < 20; i++) { vTaskDelay(pdMS_TO_TICKS(100)); zc_quiet(); zc_flush(false); zc_recent_flush(false); }
         const zc_platform_t *pf = zc_platform();
         memset(st, 0, sizeof(*st));
         st->source = "idle"; st->ctl_source = "";

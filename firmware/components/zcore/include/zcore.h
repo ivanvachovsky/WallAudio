@@ -73,6 +73,7 @@ typedef struct {
     bool  has_sensors; float lux, temp_c, rh; bool presence;
     bool  bt_connected, bt_pairing; char bt_peer[48];
     char  bt_chip_fw[33], bt_stored_fw[33];
+    uint32_t skips, skips_ms;                         /* times the music lost its place since the start, and by how much in all */
     uint32_t bt_underruns, bt_overruns; int32_t bt_ppm; uint16_t bt_fill_pct; float bt_in_db;
     uint32_t bt_raw[8];                         /* first 4 frames of the last block from the chip (test) */
     uint32_t bt_bytes_rx, bt_frames_bad;      /* link health */   /* Bluetooth chip: running and stored firmware; empty = no such chip */
@@ -124,8 +125,9 @@ esp_err_t zc_settings_set(const zc_settings_t *in);
 void      zc_full_name(char *out, size_t n);           /* "Zumungo Kitchen" */
 void      zc_hostname(char *out, size_t n);            /* "zumungo-kitchen" (.local) */
 
-/* Writing the flash stops the whole chip for about 0.1 s, and the music with it. So nothing is saved while sound is
-   heard: true = quiet right now (nothing plays, a pause, the gap between two songs). */
+/* Writing the flash stops the whole chip for about 0.1 s, and the music with it. So nothing is saved while music
+   plays: true = a real pause, 5 s without sound (the gap between two songs is not one: it cost the first 0.1 s of the
+   next song). zc_recent asks ten times a second, which keeps track of it. */
 bool      zc_quiet(void);
 /* Saves what waited for a quiet moment; called often by one task, and once more before a restart. */
 void      zc_flush(bool now);
@@ -186,7 +188,8 @@ const zc_platform_t *zc_platform(void);
 const char *zc_product(void);
 void zc_device_id(char *out, size_t n);                /* "zumungo_a1b2c3" */
 void zc_wifi_apply_name(void);
-size_t zc_log_copy(char *out, size_t cap);           /* recent log text, oldest first */
+size_t zc_log_read(size_t *at, char *out, size_t cap);   /* log text from position *at on, at most 1 kB; 0 = the end */
+size_t zc_log_size(void);                            /* everything written since the start, bytes */
 size_t zc_log_prev_copy(char *out, size_t cap);      /* the last lines before the previous restart */
 const char *zc_reset_reason(void);                  /* why the box last started: "crash", "power on", ... */
 bool zc_wifi_ap_on(void);

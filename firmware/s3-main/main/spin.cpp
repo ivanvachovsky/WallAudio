@@ -71,7 +71,9 @@ static QueueHandle_t s_cmd_q;                     /* spin_cmd_t from the page, k
 typedef struct { int cmd; int32_t arg; } spin_cmd_t;
 
 /* ---------------- audio task side ---------------- */
-static std::atomic<uint32_t> s_stat_used{0}, s_stat_dry{0};
+static std::atomic<uint32_t> s_stat_used{0}, s_stat_dry{0}, s_skips{0}, s_skips_ms{0};
+extern "C" void sendspin_lost_sync(int64_t us) { s_skips++; s_skips_ms += (uint32_t)((us < 0 ? -us : us) / 1000); }
+extern "C" void spin_skips(uint32_t *n, uint32_t *ms) { *n = s_skips.load(); *ms = s_skips_ms.load(); }
 static inline bool rs_filli_ok(void) { return rs_fillf(&s_ring) > RS_HIST; }
 static size_t render(float *lr, size_t frames)
 {
@@ -388,9 +390,12 @@ static void spin_task(void *arg)
                 uint32_t u = s_stat_used.load(), d = s_stat_dry.load();
                 if (s_active.load() && stat_t0) {
                     double expect = (now - stat_t0) / 1e6 * s_rate.load();
+                    const double ppm = ((u - stat_used0) / expect - 1) * 1e6;
+                    static int64_t said;                      /* written when something is wrong, and every 10 minutes */
+                    if (ppm > 1000 || ppm < -1000 || d != stat_dry0 || now - said > 600000000) { said = now;
                     ESP_LOGI(TAG, "played %lu frames (%+.0f ppm), empty blocks %lu, ring %ld",
-                             (unsigned long)(u - stat_used0), ((u - stat_used0) / expect - 1) * 1e6,
-                             (unsigned long)(d - stat_dry0), (long)rs_fillf(&s_ring));
+                             (unsigned long)(u - stat_used0), ppm,
+                             (unsigned long)(d - stat_dry0), (long)rs_fillf(&s_ring)); }
                 }
                 stat_t0 = now; stat_used0 = u; stat_dry0 = d;
             }

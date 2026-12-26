@@ -208,6 +208,8 @@ static esp_err_t h_state(httpd_req_t *r)
         cJSON_AddBoolToObject(p, "shuffle", st.shuffle);
         static const char *rn[] = { "off", "one", "all" };
         cJSON_AddStringToObject(p, "repeat", rn[st.repeat < 3 ? st.repeat : 0]);
+        cJSON_AddNumberToObject(p, "skips", st.skips);
+        cJSON_AddNumberToObject(p, "skips_ms", st.skips_ms);
         cJSON_AddNumberToObject(p, "pos_ms", st.pos_ms);
         cJSON_AddNumberToObject(p, "dur_ms", st.dur_ms);
         cJSON_AddNumberToObject(p, "seek_max_ms", st.seek_max_ms);
@@ -525,14 +527,21 @@ static esp_err_t h_update(httpd_req_t *r)
 
 static esp_err_t h_log(httpd_req_t *r)
 {
-    char *b = malloc(12288);
+    /* /api/log: the last 12 kB. ?all=1: everything kept. ?prev=1: the last lines before the previous restart. */
+    char *b = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!b) return httpd_resp_send_500(r);
     char q[16] = "";
-    bool prev = httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && strstr(q, "prev=1");
-    size_t n = prev ? zc_log_prev_copy(b, 12288) : zc_log_copy(b, 12288);
+    httpd_req_get_url_query_str(r, q, sizeof(q));
     httpd_resp_set_type(r, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    esp_err_t e = httpd_resp_send(r, b, n);
+    esp_err_t e = ESP_OK;
+    if (strstr(q, "prev=1")) e = httpd_resp_send(r, b, zc_log_prev_copy(b, 8192));
+    else {
+        const size_t end = zc_log_size();
+        size_t at = strstr(q, "all=1") || end < 12288 ? 0 : end - 12288, n;
+        while (e == ESP_OK && at < end && (n = zc_log_read(&at, b, 1024)) > 0) e = httpd_resp_send_chunk(r, b, n);
+        if (e == ESP_OK) e = httpd_resp_send_chunk(r, NULL, 0);
+    }
     free(b);
     return e;
 }

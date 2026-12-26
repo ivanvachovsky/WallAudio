@@ -27,6 +27,8 @@
 #include <cstdlib>
 #include <cstring>
 
+extern "C" void sendspin_lost_sync(int64_t error_us) __attribute__((weak));     /* Zumungo */
+
 namespace sendspin {
 
 // ============================================================================
@@ -268,6 +270,7 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
             sync_context.reported_error = true;
             this->player_impl_->enqueue_state_update(SendspinClientState::ERROR);
             SS_LOGW(TAG, "Lost sync (%" PRId64 "us off), reporting error", raw_error);
+            if (sendspin_lost_sync) sendspin_lost_sync(raw_error);          /* Zumungo: counted by the box */
         }
     }
 

@@ -173,3 +173,10 @@
 - Three of three "Lost sync (~94 ms)" events fell on "zc_recent: played ...": saving the song to flash stops the chip ~0.1 s, as long as the sink ring.
 - Fix: recent plays, volume/sound/lights and learned input levels are written only when nothing is heard (pause, gap between songs), at a restart, or after 15 min (settings only).
 - AirPlay: UDP receive queue 6 -> 64 packets, SO_RCVBUF on (was losing 9-12 %). To be verified on the box.
+- 0.15.3 on .20, Dec 26 08:43-08:55, Sendspin: 3 song saves, 0 skips (before: 4 of 4 skipped). Fix confirmed over 12 min.
+- CORRECTED: the skip at 201.5 s was not the light style. audio_set_eq already ignores unchanged bands; the sound preset really changed then (4 -> 5), its design takes 128 ms and cost ~60 ms of music.
+- OPEN: 0.5 s resync at one song start (289.5 s); watch whether it repeats, our side or Music Assistant's.
+- CLOSED: box offline overnight = Ivan switched it off at bedtime. AirPlay queue still untested.
+- 5 h of Spotify over Sendspin, Dec 26 08:41-13:32, no restart. /api/log holds only the last ~15 min: 2 skips of ~90 ms at one song start (16690 s), right after a waiting save (level remembered 16655 s) -> probably the deferred save itself, done in the gap between songs. Other song change clean.
+- Music Assistant log 13:23:17: Spotify source stalled 20 s ("no audio for 20s"), it skipped to the next track (Offenbach Barcarolle). Not the box: ring stayed full.
+- 0.15.4: log 128 kB PSRAM (/api/log = last 12 kB, ?all=1 = everything), routine lines left out; skips and skips_ms since the start in /api/state playback; saves wait for a real pause (5 s without sound; settings at the latest after 15 min).

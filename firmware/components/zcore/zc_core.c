@@ -38,8 +38,8 @@ static SemaphoreHandle_t s_lock;
 static const zc_platform_t *s_pf;
 
 /* ---------- recent log lines, readable from the settings page (/api/log) for remote diagnosis ---------- */
-#define LOG_RING 12288
-#define LOG_MAGIC 0x5A4C4F47u
+#define LOG_RING 131072                          /* about 12 hours: routine "all is well" lines are not written */
+#define LOG_MAGIC 0x5A4C4F48u
 /* The ring sits in PSRAM that a restart does not clear, so after a crash the page can still show
    the last lines before it (/api/log?prev=1). */
 typedef struct { uint32_t magic; volatile size_t head; char buf[LOG_RING]; } log_ring_t;
@@ -102,17 +102,23 @@ static const char *reset_name(esp_reset_reason_t r)
     }
 }
 
-size_t zc_log_copy(char *out, size_t cap)
+/* Piece by piece: *at is a position in everything ever written (0 = the oldest line still kept). The lock stops the
+   interrupts, so a piece is small (1 kB). */
+size_t zc_log_read(size_t *at, char *out, size_t cap)
 {
     if (!s_log || !cap) return 0;
+    if (cap > 1024) cap = 1024;
     portENTER_CRITICAL(&s_log_mux);
-    size_t head = s_log_head, n = head < LOG_RING ? head : LOG_RING;
+    const size_t head = s_log_head, oldest = head < LOG_RING ? 0 : head - LOG_RING;
+    if (*at < oldest) *at = oldest;
+    size_t n = *at < head ? head - *at : 0;
     if (n > cap) n = cap;
-    size_t start = head - n;
-    for (size_t i = 0; i < n; i++) out[i] = s_log[(start + i) % LOG_RING];
+    for (size_t i = 0; i < n; i++) out[i] = s_log[(*at + i) % LOG_RING];
     portEXIT_CRITICAL(&s_log_mux);
+    *at += n;
     return n;
 }
+size_t zc_log_size(void) { return s_log ? s_log_head : 0; }
 static const char *s_product;
 
 typedef struct { uint32_t ver; zc_settings_t s; } stored_t;
@@ -207,11 +213,12 @@ static esp_err_t save(const zc_settings_t *c)
     return e;
 }
 
+static volatile int64_t s_loud_at = -5000001;         /* when music was last heard */
 bool zc_quiet(void)
 {
     if (!s_pf || !s_pf->get_level) return true;
-    const float a = s_pf->get_level();
-    return a <= -65.0f;
+    if (s_pf->get_level() > -65.0f) { s_loud_at = esp_timer_get_time(); return false; }
+    return esp_timer_get_time() - s_loud_at > 5000000;
 }
 
 /* Changes made with the music playing (volume, sound, lights) work at once and are written down later. */
@@ -360,6 +367,8 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product)
     s_log = s_ring.buf;
     s_prev_vprintf = esp_log_set_vprintf(log_hook);
     ESP_LOGW(TAG, "started after %s", s_reset);
+    esp_log_level_set("httpd_uri", ESP_LOG_ERROR);       /* something at home asks for a page we do not have, twice a minute */
+    esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
     s_lock = xSemaphoreCreateMutex();
     esp_register_shutdown_handler(at_restart);
     load();

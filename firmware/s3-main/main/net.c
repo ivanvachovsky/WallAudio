@@ -458,6 +458,7 @@ static void get_state(zc_state_t *s)
     audio_bt_raw(s->bt_raw);
     s->mic_on = mic_is_on();
     fill_playback(s, &b);
+    spin_skips(&s->skips, &s->skips_ms);
 }
 
 static void save_volume(void *arg)

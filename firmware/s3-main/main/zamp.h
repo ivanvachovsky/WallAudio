@@ -183,6 +183,7 @@ float       radioplay_level_dbfs(void);
 esp_err_t   spin_init(uint32_t out_rate);
 bool        spin_playing(void);
 bool        spin_connected(void);
+void        spin_skips(uint32_t *n, uint32_t *ms);      /* since the start */
 #define SPIN_OWN_RADIO 0
 #define SPIN_OWN_BT    1
 #define SPIN_OWN_AIRPLAY 2
