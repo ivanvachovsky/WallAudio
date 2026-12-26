@@ -7,6 +7,7 @@
 #include <string.h>
 #include "zamp.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/timers.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -421,6 +422,24 @@ static void transport(zc_transport_t cmd, int32_t arg)
     default: break;
     }
     zc_notify();
+}
+
+/* Pause / play from the box's own keys. The decision is made here, so that the light answers at once; the command goes out
+   from its own task: AirPlay talks to the phone over the network, too much for the key task's small stack. */
+static TaskHandle_t s_pp_task;
+static void pp_task(void *arg)
+{
+    uint32_t cmd;
+    for (;;) if (xTaskNotifyWait(0, 0, &cmd, portMAX_DELAY) == pdTRUE) transport((zc_transport_t)cmd, 0);
+}
+int net_play_pause(void)
+{
+    bt_status_t b; btlink_get(&b);
+    bool playing;
+    if (ctl_src(&b, &playing) == SRC_NONE) return -1;
+    if (!s_pp_task && xTaskCreatePinnedToCoreWithCaps(pp_task, "playpause", 5120, NULL, 5, &s_pp_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) { s_pp_task = NULL; return -1; }
+    xTaskNotify(s_pp_task, playing ? ZC_TR_PAUSE : ZC_TR_PLAY, eSetValueWithOverwrite);
+    return !playing;
 }
 
 bool net_source_active(void)

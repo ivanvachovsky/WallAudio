@@ -167,6 +167,7 @@ bool        diag_busy(void);             /* recording or playing */
 bool        diag_playing(void);          /* a microphone recording is on the speakers */
 void        ui_set_eq(const int8_t db[10]);     /* curve for the Equalizer light style */
 void      net_save_light_style(uint8_t style);
+int         net_play_pause(void);                /* 1 = plays now, 0 = paused, -1 = nothing to play */
 void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */
 void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
 void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */

@@ -2,7 +2,7 @@
  * VOL+ / VOL- keys. Polled every 10 ms, 30 ms debounce.
  *   tap (released before 2 s)           -> KEY_UP_TAP / KEY_DN_TAP
  *   held 2 s                            -> KEY_UP_HOLD / KEY_DN_HOLD (once)
- *   both pressed within 150 ms, tap     -> KEY_BOTH_TAP (mute)
+ *   both pressed within 150 ms, tap     -> KEY_BOTH_TAP (pause / play)
  *   both held 2 s                       -> KEY_BOTH_HOLD (room off)
  * While keys_set_repeat(true): one key held -> KEY_UP_REPEAT / KEY_DN_REPEAT after 2 s and every 2 s after
  * that, instead of its hold function (the Equalizer light style steps through the sound presets).

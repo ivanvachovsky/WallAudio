@@ -36,6 +36,7 @@ static volatile int64_t s_bar_until;  /* show the volume bar until this time, th
 static volatile int64_t s_mic_until;  /* show the microphone colour until this time */
 static volatile int64_t s_preview_until;   /* a style was just chosen: show it even without music */
 static volatile int64_t s_close_at;   /* back to dark: the line closes towards the middle, so that he sees it was understood */
+static volatile bool s_opening;       /* the same line the other way: music starts again */
 #define CLOSE_US 700000LL
 static volatile uint8_t s_light_style;
 
@@ -45,11 +46,13 @@ static volatile uint8_t s_light_style;
  * + + quickly: next light style, round and round;   - - quickly: back to dark.  At once, with and without the bar.
  *              If the clicks go on at the same pace it was volume after all: the style goes back. (His own clicks,
  *              measured: 210 to 450 ms inside a pair, 650 between pairs.)
+ * both, short: pause / play, for whatever plays or played last; the line closes / opens. Muted: sound back on
  * held 2 s, both keys: see keys.c */
 static void bar_show(void) { s_bar_until = esp_timer_get_time() + BAR_US; }
 static void style_pick(uint8_t st)
 {
     s_bar_until = 0;
+    s_opening = false;
     s_close_at = st ? 0 : esp_timer_get_time();
     s_preview_until = st ? esp_timer_get_time() + 10000000 : 0;
     ui_set_light_style(st);
@@ -115,7 +118,13 @@ static void on_key(key_event_t ev)
     if (tap) { on_click(ev, now, false); return; }
     s_run.n = 0;
     switch (ev) {
-    case KEY_BOTH_TAP: audio_set_mute(!audio_get_mute()); break;
+    case KEY_BOTH_TAP: {                                    /* pause / play (Ivan, Dec 26; it was mute before) */
+        if (audio_get_mute()) { audio_set_mute(false); ESP_LOGI(TAG, "keys: sound back on"); break; }     /* muted from the page */
+        const int p = net_play_pause();
+        ESP_LOGI(TAG, "keys: %s", p < 0 ? "nothing to play" : p ? "play" : "pause");
+        if (p >= 0) { s_bar_until = 0; s_preview_until = 0; s_opening = p; s_close_at = now; }
+        break;
+    }
     case KEY_UP_HOLD: s_bar_until = 0; btlink_pair(120); ESP_LOGI(TAG, "Bluetooth pairing for 2 minutes"); break;
     case KEY_DN_HOLD: s_bar_until = 0; mic_power(!mic_is_on()); if (!mic_is_on()) voice_stop(); net_save_mic(); ESP_LOGI(TAG, "mics %s", mic_is_on() ? "on" : "off (muted)"); s_mic_until = now + 3000000; break;
     case KEY_UP_REPEAT: s_bar_until = 0; net_eq_step(1); return;
@@ -229,7 +238,7 @@ static void ui_task(void *arg)
                 else leds_set(LED_LINE0 + i, 0, b / 6, b);
             }
         } else if (s_close_at && now < s_close_at + CLOSE_US) {
-            const float open = 1.0f - (now - s_close_at) / (float)CLOSE_US;      /* 1 .. 0 */
+            const float gone = (now - s_close_at) / (float)CLOSE_US, open = s_opening ? gone : 1.0f - gone;      /* 1 .. 0, or 0 .. 1 */
             for (int i = 0; i < LED_LINE_N; i++) {
                 float w = open * LED_LINE_N / 2 - fabsf(i - (LED_LINE_N - 1) / 2.0f) + 0.5f;
                 w = (w < 0 ? 0 : w > 1 ? 1 : w) * 255;

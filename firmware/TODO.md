@@ -180,3 +180,5 @@
 - 5 h of Spotify over Sendspin, Dec 26 08:41-13:32, no restart. /api/log holds only the last ~15 min: 2 skips of ~90 ms at one song start (16690 s), right after a waiting save (level remembered 16655 s) -> probably the deferred save itself, done in the gap between songs. Other song change clean.
 - Music Assistant log 13:23:17: Spotify source stalled 20 s ("no audio for 20s"), it skipped to the next track (Offenbach Barcarolle). Not the box: ring stayed full.
 - 0.15.4: log 128 kB PSRAM (/api/log = last 12 kB, ?all=1 = everything), routine lines left out; skips and skips_ms since the start in /api/state playback; saves wait for a real pause (5 s without sound; settings at the latest after 15 min).
+- 0.15.5: + and - together, short = pause / play (was mute; muted from the page: the press brings the sound back). The light line closes / opens. After a power-off there is no "last source", so the press does nothing until something has played once.
+- LATER: ideas he may want: "Hey Zumungo, pause" (brief for Zumungo), radar pause when the room is empty.
