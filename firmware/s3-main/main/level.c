@@ -57,7 +57,7 @@ static void level_task(void *arg)
 {
     static EXT_RAM_BSS_ATTR zc_radio_status_t rs;
     static EXT_RAM_BSS_ATTR zc_state_t st;
-    int64_t kept = esp_timer_get_time();
+    int64_t kept = esp_timer_get_time(), heard = kept;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(250));
         memset(&st, 0, sizeof(st));
@@ -65,6 +65,8 @@ static void level_task(void *arg)
         int k = -1;
         for (int i = 0; i < KINDS; i++) if (!strcmp(st.source, KIND[i])) k = i;
         s_playing = k >= 0;
+        if (k >= 0) heard = esp_timer_get_time();
+        else if (s_key && esp_timer_get_time() - heard > 60000000LL) { remember(); s_key = 0; }      /* a minute of nothing: the next play counts as chosen anew */
         if (k >= 0) {
             uint32_t key = hash(2166136261u, KIND[k]);
             if (k == 0) {                                   /* every station by its name; without one, by its address without the ?... */
@@ -91,8 +93,8 @@ static esp_err_t send(httpd_req_t *r)
 {
     float g, l, t; audio_level_get(&g, &l, &t);
     char o[256];
-    snprintf(o, sizeof(o), "{\"auto\":%s,\"source\":\"%s\",\"playing\":%s,\"gain_db\":%.1f,\"trim_db\":%d,\"loudness\":%.1f,\"heard_s\":%.0f,\"known\":%s}",
-             s_auto ? "true" : "false", s_kind >= 0 ? KIND[s_kind] : "", s_playing ? "true" : "false", g, s_kind >= 0 ? s_trim[s_kind] : 0, l, t, s_known ? "true" : "false");
+    snprintf(o, sizeof(o), "{\"auto\":%s,\"source\":\"%s\",\"playing\":%s,\"gain_db\":%.1f,\"trim_db\":%d,\"loudness\":%.1f,\"heard_s\":%.0f,\"known\":%s,\"locked\":%s}",
+             s_auto ? "true" : "false", s_kind >= 0 ? KIND[s_kind] : "", s_playing ? "true" : "false", g, s_kind >= 0 ? s_trim[s_kind] : 0, l, t, s_known ? "true" : "false", audio_level_locked() ? "true" : "false");
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     return httpd_resp_sendstr(r, o);

@@ -51,6 +51,7 @@ void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, 
 void      audio_level_source(bool known, float lufs);   /* another source or station; its loudness if we have heard it before */
 void      audio_level_mode(bool automatic, float trim_db);
 void      audio_level_get(float *gain_db, float *lufs, float *heard_s);
+bool      audio_level_locked(void);      /* the station has been judged: the level stands still until another is chosen */
 void      level_init(void);              /* level.c — input level, automatic or by hand, remembered per station */
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);

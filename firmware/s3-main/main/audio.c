@@ -51,6 +51,8 @@ void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!
 static lvc_t s_lvc, s_lvc_new;
 static volatile bool s_lvc_pending, s_lv_auto = true;
 static volatile float s_lv_trim_db, s_lv_now_db, s_lv_loud = -99, s_lv_heard;
+static volatile bool s_lv_locked;
+bool audio_level_locked(void) { return s_lv_locked; }
 void audio_level_source(bool known, float lufs) { s_lvc_pending = false; __sync_synchronize(); s_lvc_new.t = known; s_lvc_new.e = lufs; __sync_synchronize(); s_lvc_pending = true; }
 void audio_level_mode(bool automatic, float trim_db) { s_lv_trim_db = trim_db; s_lv_auto = automatic; }
 void audio_level_get(float *gain_db, float *lufs, float *heard_s) { *gain_db = s_lv_now_db; *lufs = s_lv_loud; *heard_s = s_lv_heard; }
@@ -161,7 +163,7 @@ static void audio_task(void *arg)
             if (i < net_n) { l += net[2 * i]; r += net[2 * i + 1]; }
             mix[2 * i] = l; mix[2 * i + 1] = r;
         }
-        if (!solo && lvc_feed(&s_lvc, mix, frames)) { s_lv_loud = lvc_loudness(&s_lvc); s_lv_heard = s_lvc.t; }
+        if (!solo && lvc_feed(&s_lvc, mix, frames)) { s_lv_loud = lvc_loudness(&s_lvc); s_lv_heard = s_lvc.t; s_lv_locked = s_lvc.locked; }
         const float lv_db = solo ? 0 : s_lv_auto ? s_lvc.gain_db : s_lv_trim_db;
         if (fabsf(lv_db - s_lv_now_db) > 0.001f) s_lv_now_db += fabsf(lv_db - s_lv_now_db) < 0.1f ? lv_db - s_lv_now_db : lv_db > s_lv_now_db ? 0.1f : -0.1f;   /* a jump takes 0.3 s */
         const float pre_to = s_lv_now_db == 0 ? 1.0f : powf(10.0f, s_lv_now_db / 20.0f), pre_step = (pre_to - pre) / frames;

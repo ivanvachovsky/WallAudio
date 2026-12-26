@@ -34,6 +34,7 @@ void lvc_start(lvc_t *s, bool known, float lufs)
     s->acc = 0; s->n = 0; s->nsub = 0; s->t = 0; s->e = 0; s->gain_db = 0;
     s->peak = known ? 1.0f : 0.0f;                               /* not heard yet: assume full peaks, so never up at once */
     if (known) { s->e = powf(10, (lufs + 0.691f) / 10); s->t = 60; s->gain_db = want(s); }
+    s->locked = known;
 }
 
 bool lvc_feed(lvc_t *s, const float *lr, size_t frames)
@@ -65,10 +66,11 @@ bool lvc_feed(lvc_t *s, const float *lr, size_t frames)
         s->t = s->t + 0.1f > 300 ? 300 : s->t + 0.1f;            /* a plain average for 5 minutes, then the last 5 minutes */
         s->e += (e - s->e) * 0.1f / s->t;
         s->peak *= 0.99995f;                                     /* half in 23 minutes */
-        if (s->t < 3) continue;                                  /* 3 seconds of sound before anything moves */
+        if (s->locked || s->t < 3) continue;                                  /* 3 seconds of sound before anything moves */
         const float w = want(s), d = w - s->gain_db;
-        const float step = s->t < 45 ? (d < 0 ? 0.07f : 0.012f) : 0.01f;    /* dB per 100 ms: down 6 dB in about 9 s, up gently (a quiet intro is no quiet song) */
+        const float step = d < 0 ? 0.07f : 0.012f;               /* dB per 100 ms: down 6 dB in about 9 s, up gently (a quiet intro is no quiet song) */
         s->gain_db += d > step ? step : d < -step ? -step : d;
+        if (s->t >= LVC_LEARN_S) s->locked = true;
     }
     return upd;
 }

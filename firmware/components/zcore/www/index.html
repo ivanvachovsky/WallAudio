@@ -637,7 +637,7 @@ let IN=null,inHold=0;
 const dbt=v=>(v>0?'+':v<0?'−':'')+Math.abs(v)+' dB';
 function drawIn(){if(!IN)return;$('inrow').classList.remove('hide');$('innote').classList.remove('hide');$('inauto').checked=IN.auto;$('intrim').disabled=IN.auto||!IN.source;
   const v=IN.auto?IN.gain_db:IN.trim_db;if(Date.now()>inHold){$('intrim').value=v;$('inv').textContent=dbt(IN.auto?+v.toFixed(1):v)}
-  $('innote').textContent=!IN.source?'Play something to set its level.':!IN.auto?'Set by hand for '+(SRCN[IN.source]||IN.source)+'.':!IN.playing?'':IN.heard_s<3?'Listening…':IN.known?'Remembered from last time.':IN.heard_s<20?'Learning how loud this is…':'Learned, and remembered for next time.'}
+  $('innote').textContent=!IN.source?'Play something to set its level.':!IN.auto?'Set by hand for '+(SRCN[IN.source]||IN.source)+'.':!IN.playing?'':IN.heard_s<3?'Listening…':IN.known?'Remembered from last time, and fixed until you change the station or source.':!IN.locked?'Learning how loud this is, for the first minute…':'Learned, and fixed until you change the station or source.'}
 async function inPoll(){if(document.hidden)return;try{const r=await fetch('/api/input');if(!r.ok)return;IN=await r.json();drawIn()}catch(e){}}
 const inSave=o=>api('/api/input',o).then(j=>{IN=j;drawIn();setTimeout(inPoll,900)}).catch(()=>{});
 $('inauto').onchange=e=>inSave(e.target.checked?{auto:true}:{auto:false,trim_db:Math.round(IN?IN.gain_db:0)});
