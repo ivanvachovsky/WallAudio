@@ -105,7 +105,7 @@ static esp_err_t h_post(httpd_req_t *r)
     cJSON *j = n > 0 ? cJSON_Parse(b) : NULL, *v;
     if (!j) { httpd_resp_set_status(r, "400 Bad Request"); return httpd_resp_sendstr(r, "{\"ok\":false,\"error\":\"bad request\"}"); }
     if (cJSON_IsBool(v = cJSON_GetObjectItem(j, "auto"))) s_auto = cJSON_IsTrue(v);
-    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "trim_db")) && s_kind >= 0) s_trim[s_kind] = v->valueint < -12 ? -12 : v->valueint > 6 ? 6 : v->valueint;
+    if (cJSON_IsNumber(v = cJSON_GetObjectItem(j, "trim_db")) && s_kind >= 0) s_trim[s_kind] = v->valueint < -15 ? -15 : v->valueint > 6 ? 6 : v->valueint;
     cJSON_Delete(j);
     mode();
     s_save = true;

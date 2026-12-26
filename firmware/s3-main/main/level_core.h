@@ -7,8 +7,8 @@
 #pragma once
 #include <stddef.h>
 #include <stdbool.h>
-#define LVC_TARGET  -14.0f            /* LUFS, what Spotify aims at; the needles then swing around 0 */
-#define LVC_MIN     -12.0f
+#define LVC_TARGET  -18.0f            /* LUFS, as ReplayGain; needles below 0, red only on the strongest beats (Ivan, Dec 25: -14 was still "a lot of red") */
+#define LVC_MIN     -15.0f
 #define LVC_MAX     6.0f
 typedef struct {
     float a[2][2], b[2][3];           /* the two K-weighting filters */

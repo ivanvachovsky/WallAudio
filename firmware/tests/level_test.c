@@ -14,10 +14,10 @@ int main(int c, char **v)
     run(5, 1, 997); printf("997 Hz full scale, both channels: %.2f LUFS (0.0)\n", lvc_loudness(&s)); assert(fabs(lvc_loudness(&s)) < .1);
     lvc_start(&s, false, 0); float g = run(2.9, .40, 997); assert(g == 0);
     g = run(6, .40, 997); printf("loud station (%.1f LUFS): after 9 s %.1f dB", lvc_loudness(&s), g);
-    g = run(12, .40, 997); printf(", after 21 s %.1f dB\n", g); assert(fabs(g - (-14 - lvc_loudness(&s))) < .2);
+    g = run(12, .40, 997); printf(", after 21 s %.1f dB\n", g); assert(fabs(g - (LVC_TARGET - lvc_loudness(&s))) < .2);
     float g0 = g; g = run(60, .0001, 997); printf("a minute of silence: moved %.2f dB\n", g - g0); assert(fabs(g - g0) < .1);
     g0 = run(150, .40, 997); g = run(5, .8, 997); printf("5 s advert 6 dB louder: moved %.2f dB\n", g - g0); assert(fabs(g - g0) < .5);
-    lvc_start(&s, true, -8); printf("known station: starts at %.1f dB\n", s.gain_db); assert(fabs(s.gain_db + 6) < .01);
+    lvc_start(&s, true, -8); printf("known station: starts at %.1f dB\n", s.gain_db); assert(fabs(s.gain_db - LVC_TARGET - 8) < .01);
     lvc_start(&s, true, -25); assert(s.gain_db == 0);
     lvc_start(&s, false, 0); g = run(60, .05, 997); printf("quiet source (%.1f LUFS): %.1f dB\n", lvc_loudness(&s), g); assert(g > 5.9 && g <= 6);
     lvc_start(&s, false, 0); run(3, .8, 997); g = run(100, .08, 997); printf("quiet with full peaks: %.1f dB, peak after gain %.1f dBFS\n", g, 20 * log10(s.peak) + g); assert(20 * log10(s.peak) + g < 0.01);

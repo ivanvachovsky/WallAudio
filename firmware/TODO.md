@@ -161,3 +161,5 @@
 - Measured first: Breakz.FM -11 dB RMS, peaks -1.2 dBFS, needle in the red 80 % of the time.
 - Fast memory was down to 3 kB on an ordinary station: pieces over 512 bytes and mDNS now go to the PSRAM. Check on the box: heap_internal idle / station / fast file, and the ten music-like recordings for gaps.
 - Not in Home Assistant yet.
+- On box .20 (Dec 25, 11:05 PM), Breakz.FM: -8.4 LUFS, input -5.6 dB after 21 s, -5.1 dB after 67 s; needle: average -16.7 dB (0 VU is -16), in the red 37 % of the time (was 80 %), at the stop 4 % (was 68 %). Fast memory while playing 18 to 30 kB (was 3 kB), idle 30 kB. Still to test: gaps with a fast server (needs silence).
+- 0.15.1: target -18 LUFS instead of -14 (range -15..+6 dB): measured on Breakz.FM, the louder channel was above 0 VU 60 % of the time; 4 dB less gives 2 %.
