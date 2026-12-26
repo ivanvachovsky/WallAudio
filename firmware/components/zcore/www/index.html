@@ -200,6 +200,8 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <h2>Sound</h2>
   <div class="btns" id="eqp"></div>
   <div class="eq" id="eq"></div>
+  <div class="row hide" id="inrow"><label title="Like the input trim of a preamplifier: brings loud and quiet stations to the same level">Input level</label><label style="flex:0 0 auto;white-space:nowrap"><input type="checkbox" id="inauto"> Auto</label><div class="grow"><input type="range" id="intrim" min="-12" max="6" step="1"></div><div id="inv" style="min-width:64px;text-align:right"></div></div>
+  <div class="sub hide" id="innote"></div>
   <div class="row"><label>Balance</label><span class="lr">L</span><div class="grow"><input type="range" id="bal" min="-100" max="100" step="1" list="balc" title="Double-click to centre"></div><span class="lr">R</span><div id="balv" style="min-width:64px;text-align:right"></div></div>
   <datalist id="balc"><option value="0"></option></datalist>
   <div class="row"><label>Maximum volume</label><div class="grow"><input type="range" id="maxvol" min="10" max="100"></div><div id="maxvolv" style="min-width:44px;text-align:right"></div></div>
@@ -630,6 +632,18 @@ function balText(b){return b==0?'Centre':(b<0?'L ':'R ')+Math.abs(b)}
 /* snaps to the centre near the middle; double-click centres it */
 function balSnap(v){return Math.abs(v)<=4?0:v}
 $('bal').oninput=e=>{const b=balSnap(+e.target.value);$('balv').textContent=balText(b)};
+/* input level: automatic, or a fixed trim for each kind of source */
+let IN=null,inHold=0;
+const dbt=v=>(v>0?'+':v<0?'−':'')+Math.abs(v)+' dB';
+function drawIn(){if(!IN)return;$('inrow').classList.remove('hide');$('innote').classList.remove('hide');$('inauto').checked=IN.auto;$('intrim').disabled=IN.auto||!IN.source;
+  const v=IN.auto?IN.gain_db:IN.trim_db;if(Date.now()>inHold){$('intrim').value=v;$('inv').textContent=dbt(IN.auto?+v.toFixed(1):v)}
+  $('innote').textContent=!IN.source?'Play something to set its level.':!IN.auto?'Set by hand for '+(SRCN[IN.source]||IN.source)+'.':!IN.playing?'':IN.heard_s<3?'Listening…':IN.known?'Remembered from last time.':IN.heard_s<20?'Learning how loud this is…':'Learned, and remembered for next time.'}
+async function inPoll(){if(document.hidden)return;try{const r=await fetch('/api/input');if(!r.ok)return;IN=await r.json();drawIn()}catch(e){}}
+const inSave=o=>api('/api/input',o).then(j=>{IN=j;drawIn();setTimeout(inPoll,900)}).catch(()=>{});
+$('inauto').onchange=e=>inSave(e.target.checked?{auto:true}:{auto:false,trim_db:Math.round(IN?IN.gain_db:0)});
+$('intrim').oninput=e=>{inHold=Date.now()+1500;$('inv').textContent=dbt(+e.target.value)};
+$('intrim').onchange=e=>{inHold=0;inSave({trim_db:+e.target.value})};
+setInterval(inPoll,2500);setTimeout(inPoll,800);
 $('bal').onchange=e=>{const b=balSnap(+e.target.value);e.target.value=b;C.balance=b;save({balance:b})};
 $('bal').ondblclick=e=>{e.target.value=0;$('balv').textContent=balText(0);C.balance=0;save({balance:0})};
 $('maxvol').oninput=e=>{$('maxvolv').textContent=e.target.value+' %'};$('maxvol').onchange=e=>save({max_volume:+e.target.value});

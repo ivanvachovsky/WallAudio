@@ -155,3 +155,9 @@
 - Web radio with a fast server uses up the internal memory (23 bytes free; 64 dynamic Wi-Fi RX buffers + 64 kB TCP window): gaps in the sound, mDNS errors. To fix: smaller window / fewer buffers for the radio, keep a reserve.
 - 0.14.5: the recorder needs no memory while music streams in. A restart in the first minutes after an update rolls back to the old version (by design; do not restart before it is confirmed).
 - Radio player runs up to 600 ppm fast when the server sends faster than real time (servo): look at it.
+
+## 0.15.0: input level (Dec 25, Ivan: "I would control this on pre-amp level")
+- level_core.c (BS.1770 loudness, long average, -14 LUFS, -12..+6 dB, tests/level_test.c) before EQ, needles and volume; level.c remembers 60 stations / sources, /api/input {auto, trim_db}; page: Sound, "Input level", Auto or by hand per kind of source.
+- Measured first: Breakz.FM -11 dB RMS, peaks -1.2 dBFS, needle in the red 80 % of the time.
+- Fast memory was down to 3 kB on an ordinary station: pieces over 512 bytes and mDNS now go to the PSRAM. Check on the box: heap_internal idle / station / fast file, and the ten music-like recordings for gaps.
+- Not in Home Assistant yet.

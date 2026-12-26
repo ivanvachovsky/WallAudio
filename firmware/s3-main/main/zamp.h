@@ -48,6 +48,10 @@ void      audio_add_source(audio_src_fn fn);  /* up to 8 network sources, mixed 
 void      audio_bt_enable(bool on);      /* route Bluetooth input to the output */
 float     audio_out_peak_dbfs(void);     /* peak of the last 100 ms sent to the DAC */
 void      audio_src_levels(float lv[4]);  /* before volume, dBFS: RMS L, RMS R, peak L, peak R */
+void      audio_level_source(bool known, float lufs);   /* another source or station; its loudness if we have heard it before */
+void      audio_level_mode(bool automatic, float trim_db);
+void      audio_level_get(float *gain_db, float *lufs, float *heard_s);
+void      level_init(void);              /* level.c — input level, automatic or by hand, remembered per station */
 float     audio_src_peak_dbfs(void);     /* same, before the volume control: "is anything playing" */
 float     audio_bt_in_peak_dbfs(void);
 void      audio_bt_raw(uint32_t out[8]);

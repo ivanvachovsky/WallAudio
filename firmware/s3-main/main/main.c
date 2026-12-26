@@ -442,6 +442,7 @@ void app_main(void)
     net_airplay_start();
     if (radioplay_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "radio player not started");
     if (dlna_init(net_audio_rate()) != ESP_OK) ESP_LOGE(TAG, "DLNA player not started");
+    level_init();
     diag_init();
     ESP_ERROR_CHECK(sensors_init());
     mic_power(net_mic_saved());                      /* as the key left them; off until it was used */

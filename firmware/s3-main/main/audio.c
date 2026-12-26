@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "eq.h"
+#include "level_core.h"
 #include "esp_timer.h"
 
 static const char *TAG = "audio";
@@ -45,6 +46,14 @@ static volatile float s_duck = 1.0f;
 #define MAX_SRC 8
 static volatile audio_src_fn s_src[MAX_SRC];
 void audio_add_source(audio_src_fn fn) { for (int i = 0; i < MAX_SRC; i++) if (!s_src[i]) { s_src[i] = fn; return; } }
+
+/* input level (level.c): the preamplifier's trim, before EQ, needles and volume */
+static lvc_t s_lvc, s_lvc_new;
+static volatile bool s_lvc_pending, s_lv_auto = true;
+static volatile float s_lv_trim_db, s_lv_now_db, s_lv_loud = -99, s_lv_heard;
+void audio_level_source(bool known, float lufs) { s_lvc_pending = false; __sync_synchronize(); s_lvc_new.t = known; s_lvc_new.e = lufs; __sync_synchronize(); s_lvc_pending = true; }
+void audio_level_mode(bool automatic, float trim_db) { s_lv_trim_db = trim_db; s_lv_auto = automatic; }
+void audio_level_get(float *gain_db, float *lufs, float *heard_s) { *gain_db = s_lv_now_db; *lufs = s_lv_loud; *heard_s = s_lv_heard; }
 
 #define BLOCK_MS 5
 
@@ -98,7 +107,7 @@ static void audio_task(void *arg)
     float gain = 0.0f, phase = 0.0f, out_pk = 0, bt_pk = 0, src_pk = 0;
     int pk_blocks = 0;
     float lv_sq[2] = { 0, 0 }, lv_pk[2] = { 0, 0 };
-    float bal_l = 1.0f, bal_r = 1.0f, duck = 1.0f;
+    float bal_l = 1.0f, bal_r = 1.0f, duck = 1.0f, pre = 1.0f;
     for (;;) {
         size_t got = 0;
         if (i2s_channel_read(s_rx, rx, frames * 2 * sizeof(int32_t), &got, pdMS_TO_TICKS(100)) != ESP_OK) {
@@ -140,6 +149,7 @@ static void audio_task(void *arg)
         const size_t vn = vf ? vf(tmp, frames) : 0;
         /* down in about 0.1 s, back up in about 0.6 s */
         const float dg = s_duck, duck_to = duck + (dg - duck) * (dg < duck ? 0.12f : 0.02f), dk_step = (duck_to - duck) / frames;
+        if (s_lvc_pending) { s_lvc_pending = false; lvc_start(&s_lvc, s_lvc_new.t > 0, s_lvc_new.e); s_lv_heard = 0; }
         for (size_t i = 0; i < frames; i++) {
             float l = 0, r = 0;
             if (bt) {
@@ -149,8 +159,16 @@ static void audio_task(void *arg)
                 if (a > bt_pk) bt_pk = a;
             }
             if (i < net_n) { l += net[2 * i]; r += net[2 * i + 1]; }
+            mix[2 * i] = l; mix[2 * i + 1] = r;
+        }
+        if (!solo && lvc_feed(&s_lvc, mix, frames)) { s_lv_loud = lvc_loudness(&s_lvc); s_lv_heard = s_lvc.t; }
+        const float lv_db = solo ? 0 : s_lv_auto ? s_lvc.gain_db : s_lv_trim_db;
+        if (fabsf(lv_db - s_lv_now_db) > 0.001f) s_lv_now_db += fabsf(lv_db - s_lv_now_db) < 0.1f ? lv_db - s_lv_now_db : lv_db > s_lv_now_db ? 0.1f : -0.1f;   /* a jump takes 0.3 s */
+        const float pre_to = s_lv_now_db == 0 ? 1.0f : powf(10.0f, s_lv_now_db / 20.0f), pre_step = (pre_to - pre) / frames;
+        for (size_t i = 0; i < frames; i++) {
+            pre += pre_step;
             duck += dk_step;
-            l *= duck; r *= duck;
+            float l = mix[2 * i] * pre * duck, r = mix[2 * i + 1] * pre * duck;
             if (i < vn) { l += tmp[2 * i]; r += tmp[2 * i + 1]; }
             if (tone_amp > 0) {
                 float s = tone_amp * sinf(phase);
@@ -160,6 +178,7 @@ static void audio_task(void *arg)
             }
             mix[2 * i] = l; mix[2 * i + 1] = r;
         }
+        pre = pre_to;
         eq_process(&s_eq, eqs, mix, frames);
         for (size_t i = 0; i < frames; i++) {
             float l = mix[2 * i], r = mix[2 * i + 1];
@@ -200,6 +219,7 @@ static void audio_task(void *arg)
 esp_err_t audio_init(uint32_t rate)
 {
     s_rate = rate;
+    lvc_init(&s_lvc, (float)rate);
     eq_design(&s_eq, s_eq_db, (float)rate);         /* bands remembered from the settings, if any */
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     cc.dma_desc_num = 6;
