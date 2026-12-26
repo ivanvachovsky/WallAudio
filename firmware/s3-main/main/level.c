@@ -30,13 +30,18 @@ static uint32_t s_key;
 static uint32_t hash(uint32_t h, const char *t) { for (; *t; t++) h = (h ^ (uint8_t)*t) * 16777619u; return h; }
 static mem_t *find(uint32_t key) { for (int i = 0; i < MEM; i++) if (s_mem[i].key == key && s_mem[i].used) return &s_mem[i]; return NULL; }
 
-static void mode(void) { audio_level_mode(s_auto, s_kind >= 0 ? s_trim[s_kind] : 0); }
+/* Automatic is for Internet radio only (Ivan, Dec 26). Stations are mastered hot and all differently. Everything else goes
+   through exactly as it was sent, 0 dB: one level for "Music Assistant" was learned from loud songs and took 4.2 dB off
+   the prelude to Lohengrin, so its quietest parts were lost. By hand it can still be set for each kind of source. */
+#define RADIO 0
+static bool automatic(void) { return s_auto && s_kind == RADIO; }
+static void mode(void) { audio_level_mode(automatic(), s_kind >= 0 ? s_trim[s_kind] : 0); }
 
 /* keep what was learned: at least 20 s of sound, and only if it differs from what we have (flash wears) */
 static void remember(void)
 {
     float g, l, t; audio_level_get(&g, &l, &t);
-    if (!s_key || t < (s_known ? 90 : 20) || l < -60) return;
+    if (s_kind != RADIO || !s_key || t < (s_known ? 90 : 20) || l < -60) return;
     mem_t *m = find(s_key);
     if (m && fabsf(m->lufs10 / 10.0f - l) < 0.7f) return;
     if (!m) { m = &s_mem[0]; for (int i = 1; i < MEM; i++) if (s_mem[i].used < m->used) m = &s_mem[i]; }
@@ -49,7 +54,7 @@ static void store(void)
 {
     nvs_handle_t h;
     if (nvs_open("level", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u8(h, "auto", s_auto); nvs_set_blob(h, "trim", s_trim, sizeof(s_trim)); nvs_set_blob(h, "mem", s_mem, sizeof(s_mem));
+    nvs_set_u8(h, "auto", s_auto); nvs_set_u8(h, "rule", 2); nvs_set_blob(h, "trim", s_trim, sizeof(s_trim)); nvs_set_blob(h, "mem", s_mem, sizeof(s_mem));
     nvs_commit(h); nvs_close(h);
 }
 
@@ -77,12 +82,13 @@ static void level_task(void *arg)
             }
             if (key != s_key) {
                 remember();                                 /* the old one */
-                mem_t *m = find(key);
+                mem_t *m = k == RADIO ? find(key) : NULL;
                 s_key = key; s_kind = k; s_known = m != NULL;
                 if (m) m->used = ++s_clock ? s_clock : (s_clock = 1);
                 mode();
                 audio_level_source(m != NULL, m ? m->lufs10 / 10.0f : 0);
-                ESP_LOGI(TAG, "%s %s: %s", KIND[k], k ? "" : rs.station, m ? "heard before" : "new");
+                if (k == RADIO) ESP_LOGI(TAG, "%s: %s", rs.station, m ? "heard before" : "new");
+                else ESP_LOGI(TAG, "%s: input %+d dB", KIND[k], s_trim[k]);
                 kept = esp_timer_get_time();
             } else if (esp_timer_get_time() - kept > 120000000LL) { kept = esp_timer_get_time(); remember(); }
         }
@@ -93,9 +99,9 @@ static void level_task(void *arg)
 static esp_err_t send(httpd_req_t *r)
 {
     float g, l, t; audio_level_get(&g, &l, &t);
-    char o[256];
-    snprintf(o, sizeof(o), "{\"auto\":%s,\"source\":\"%s\",\"playing\":%s,\"gain_db\":%.1f,\"trim_db\":%d,\"loudness\":%.1f,\"heard_s\":%.0f,\"known\":%s,\"locked\":%s}",
-             s_auto ? "true" : "false", s_kind >= 0 ? KIND[s_kind] : "", s_playing ? "true" : "false", g, s_kind >= 0 ? s_trim[s_kind] : 0, l, t, s_known ? "true" : "false", audio_level_locked() ? "true" : "false");
+    char o[288];
+    snprintf(o, sizeof(o), "{\"auto\":%s,\"can_auto\":%s,\"source\":\"%s\",\"playing\":%s,\"gain_db\":%.1f,\"trim_db\":%d,\"loudness\":%.1f,\"heard_s\":%.0f,\"known\":%s,\"locked\":%s}",
+             s_auto ? "true" : "false", s_kind == RADIO ? "true" : "false", s_kind >= 0 ? KIND[s_kind] : "", s_playing ? "true" : "false", g, s_kind >= 0 ? s_trim[s_kind] : 0, l, t, s_known ? "true" : "false", audio_level_locked() ? "true" : "false");
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     return httpd_resp_sendstr(r, o);
@@ -127,6 +133,8 @@ void level_init(void)
     if (nvs_open("level", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "auto", &s_auto);
         size_t n = sizeof(s_trim); if (nvs_get_blob(h, "trim", s_trim, &n) != ESP_OK || n != sizeof(s_trim)) memset(s_trim, 0, sizeof(s_trim));
+        uint8_t rule = 1; nvs_get_u8(h, "rule", &rule);
+        if (rule < 2) for (int i = 1; i < KINDS; i++) s_trim[i] = 0;      /* up to 0.15.6 a trim could be left over from Auto */
         n = sizeof(s_mem); if (nvs_get_blob(h, "mem", s_mem, &n) != ESP_OK || n != sizeof(s_mem)) memset(s_mem, 0, sizeof(s_mem));
         nvs_close(h);
         for (int i = 0; i < MEM; i++) if (s_mem[i].used > s_clock) s_clock = s_mem[i].used;

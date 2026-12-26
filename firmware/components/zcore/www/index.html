@@ -635,9 +635,9 @@ $('bal').oninput=e=>{const b=balSnap(+e.target.value);$('balv').textContent=balT
 /* input level: automatic, or a fixed trim for each kind of source */
 let IN=null,inHold=0;
 const dbt=v=>(v>0?'+':v<0?'−':'')+Math.abs(v)+' dB';
-function drawIn(){if(!IN)return;$('inrow').classList.remove('hide');$('innote').classList.remove('hide');$('inauto').checked=IN.auto;$('intrim').disabled=IN.auto||!IN.source;
-  const v=IN.auto?IN.gain_db:IN.trim_db;if(Date.now()>inHold){$('intrim').value=v;$('inv').textContent=dbt(IN.auto?+v.toFixed(1):v)}
-  $('innote').textContent=!IN.source?'Play something to set its level.':!IN.auto?'Set by hand for '+(SRCN[IN.source]||IN.source)+'.':!IN.playing?'':IN.heard_s<3?'Listening…':IN.known?'Remembered from last time, and fixed until you change the station or source.':!IN.locked?'Learning how loud this is, for the first minute…':'Learned, and fixed until you change the station or source.'}
+function drawIn(){if(!IN)return;$('inrow').classList.remove('hide');$('innote').classList.remove('hide');$('inauto').checked=IN.auto;$('inauto').parentNode.classList.toggle('hide',!IN.can_auto);const au=IN.auto&&IN.can_auto;$('intrim').disabled=au||!IN.source;
+  const v=au?IN.gain_db:IN.trim_db;if(Date.now()>inHold){$('intrim').value=v;$('inv').textContent=dbt(au?+v.toFixed(1):v)}
+  $('innote').textContent=!IN.source?'Play something to set its level.':!au?(IN.trim_db?'Set by hand for '+(SRCN[IN.source]||IN.source)+'.':'Exactly as it was sent.'):!IN.playing?'':IN.heard_s<3?'Listening…':IN.known?'Remembered from last time, and fixed until you change the station or source.':!IN.locked?'Learning how loud this is, for the first minute…':'Learned, and fixed until you change the station or source.'}
 async function inPoll(){if(document.hidden)return;try{const r=await fetch('/api/input');if(!r.ok)return;IN=await r.json();drawIn()}catch(e){}}
 const inSave=o=>api('/api/input',o).then(j=>{IN=j;drawIn();setTimeout(inPoll,900)}).catch(()=>{});
 $('inauto').onchange=e=>inSave(e.target.checked?{auto:true}:{auto:false,trim_db:Math.round(IN?IN.gain_db:0)});
