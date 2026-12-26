@@ -207,6 +207,38 @@ static esp_err_t save(const zc_settings_t *c)
     return e;
 }
 
+bool zc_quiet(void)
+{
+    if (!s_pf || !s_pf->get_level) return true;
+    const float a = s_pf->get_level();
+    return a <= -65.0f;
+}
+
+/* Changes made with the music playing (volume, sound, lights) work at once and are written down later. */
+static volatile bool s_unsaved;
+static int64_t s_unsaved_since;
+void zc_flush(bool now)
+{
+    if (!s_unsaved) return;
+    if (!now && !zc_quiet() && esp_timer_get_time() - s_unsaved_since < 15LL * 60 * 1000000) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_unsaved = false;
+    esp_err_t e = save(&s_cfg);
+    xSemaphoreGive(s_lock);
+    if (e != ESP_OK) ESP_LOGE(TAG, "saving settings failed: %s", esp_err_to_name(e));
+}
+static void at_restart(void) { zc_flush(true); zc_recent_flush(true); }
+
+/* only things that may wait: volume, sound, lights */
+static bool may_wait(const zc_settings_t *a, const zc_settings_t *b)
+{
+    static EXT_RAM_BSS_ATTR zc_settings_t t;              /* with s_lock */
+    t = *a;
+    t.eq_preset = b->eq_preset; memcpy(t.eq, b->eq, sizeof(t.eq)); t.volume = b->volume; t.max_volume = b->max_volume;
+    t.light_style = b->light_style; t.led_max = b->led_max; t.balance = b->balance;
+    return !memcmp(&t, b, sizeof(t));
+}
+
 void zc_eq_custom_get(int8_t out[ZC_EQ_BANDS])
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -246,7 +278,9 @@ esp_err_t zc_settings_set(const zc_settings_t *in)
         memcpy(s_cfg.eq, s_eq_custom, sizeof(s_eq_custom));      /* back to Custom: its own curve, not the last preset's */
     sanitize(&s_cfg);
     if (s_cfg.eq_preset == ZC_EQ_CUSTOM) memcpy(s_eq_custom, s_cfg.eq, sizeof(s_eq_custom));
-    esp_err_t e = save(&s_cfg);
+    esp_err_t e = ESP_OK;
+    if (may_wait(&old, &s_cfg) && !zc_quiet()) { if (!s_unsaved) { s_unsaved_since = esp_timer_get_time(); s_unsaved = true; } }
+    else { s_unsaved = false; e = save(&s_cfg); }
     zc_settings_t now = s_cfg;
     xSemaphoreGive(s_lock);
     if (e != ESP_OK) ESP_LOGE(TAG, "saving settings failed: %s", esp_err_to_name(e));
@@ -327,6 +361,7 @@ esp_err_t zc_start(const zc_platform_t *platform, const char *product)
     s_prev_vprintf = esp_log_set_vprintf(log_hook);
     ESP_LOGW(TAG, "started after %s", s_reset);
     s_lock = xSemaphoreCreateMutex();
+    esp_register_shutdown_handler(at_restart);
     load();
     if (s_pf && s_pf->apply_settings) s_pf->apply_settings(&s_cfg);
     zc_wifi_start();

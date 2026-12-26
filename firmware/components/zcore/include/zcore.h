@@ -124,6 +124,13 @@ esp_err_t zc_settings_set(const zc_settings_t *in);
 void      zc_full_name(char *out, size_t n);           /* "Zumungo Kitchen" */
 void      zc_hostname(char *out, size_t n);            /* "zumungo-kitchen" (.local) */
 
+/* Writing the flash stops the whole chip for about 0.1 s, and the music with it. So nothing is saved while sound is
+   heard: true = quiet right now (nothing plays, a pause, the gap between two songs). */
+bool      zc_quiet(void);
+/* Saves what waited for a quiet moment; called often by one task, and once more before a restart. */
+void      zc_flush(bool now);
+void      zc_recent_flush(bool now);
+
 /* Something on the box changed: Home Assistant and the page are updated shortly. */
 void      zc_notify(void);
 

@@ -17,7 +17,6 @@
 
 static const char *TAG = "zc_recent";
 #define STABLE_US   (15LL * 1000000)
-#define FLUSH_US    (5LL * 60 * 1000000)
 
 static zc_recent_t *s_list;            /* ZC_RECENT entries, PSRAM */
 static size_t s_n;
@@ -48,6 +47,12 @@ static void save(void)
     s_dirty = false;
 }
 
+void zc_recent_flush(bool now)
+{
+    if (!s_dirty || !s_lock || (!now && !zc_quiet())) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY); save(); xSemaphoreGive(s_lock);
+}
+
 static bool same(const zc_recent_t *a, const zc_recent_t *b)
 {
     if (strcmp(a->source, b->source)) return false;
@@ -64,7 +69,7 @@ static void commit(const zc_recent_t *e)
     if (i == s_n) { if (s_n < ZC_RECENT) s_n++; i = s_n - 1; }
     memmove(&s_list[1], &s_list[0], sizeof(zc_recent_t) * i);
     s_list[0] = *e;
-    save();
+    s_dirty = true;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "played: %s \"%s\"", e->source, e->title);
 }
@@ -86,10 +91,10 @@ static void recent_task(void *arg)
     zc_recent_t *cur = heap_caps_calloc(1, sizeof(*cur), MALLOC_CAP_SPIRAM);
     zc_recent_t *cand = heap_caps_calloc(1, sizeof(*cand), MALLOC_CAP_SPIRAM);
     if (!st || !rs || !cur || !cand) { vTaskDelete(NULL); return; }
-    int64_t since = 0, last_flush = 0;
+    int64_t since = 0;
     bool done = false;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        for (int i = 0; i < 20; i++) { vTaskDelay(pdMS_TO_TICKS(100)); zc_flush(false); zc_recent_flush(false); }     /* catches the gap between two songs */
         const zc_platform_t *pf = zc_platform();
         memset(st, 0, sizeof(*st));
         st->source = "idle"; st->ctl_source = "";
@@ -112,7 +117,6 @@ static void recent_task(void *arg)
         int64_t now = esp_timer_get_time();
         if (!cur->source[0]) {
             cand->source[0] = 0; done = false;
-            if (s_dirty) { xSemaphoreTake(s_lock, portMAX_DELAY); save(); xSemaphoreGive(s_lock); }
             continue;
         }
         if (!same(cur, cand)) { *cand = *cur; since = now; done = false; continue; }
@@ -120,7 +124,6 @@ static void recent_task(void *arg)
             cur->t = now_unix();
             commit(cur);
             done = true;
-            last_flush = now;
             continue;
         }
         /* radio: the song under the station changes; keep the top entry current */
@@ -131,7 +134,6 @@ static void recent_task(void *arg)
                 strlcpy(s_list[0].art, cur->art, sizeof(s_list[0].art));
                 s_dirty = true;
             }
-            if (s_dirty && now - last_flush > FLUSH_US) { save(); last_flush = now; }
             xSemaphoreGive(s_lock);
         }
     }
@@ -145,5 +147,5 @@ void zc_recent_init(void)
     load();
     ESP_LOGI(TAG, "%u recent plays kept", (unsigned)s_n);
     /* internal stack: it writes flash */
-    xTaskCreate(recent_task, "zc_recent", 3072, NULL, 2, NULL);
+    xTaskCreate(recent_task, "zc_recent", 4096, NULL, 2, NULL);
 }

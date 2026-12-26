@@ -164,3 +164,12 @@
 - On box .20 (Dec 25, 11:05 PM), Breakz.FM: -8.4 LUFS, input -5.6 dB after 21 s, -5.1 dB after 67 s; needle: average -16.7 dB (0 VU is -16), in the red 37 % of the time (was 80 %), at the stop 4 % (was 68 %). Fast memory while playing 18 to 30 kB (was 3 kB), idle 30 kB. Still to test: gaps with a fast server (needs silence).
 - 0.15.1: target -18 LUFS instead of -14 (range -15..+6 dB): measured on Breakz.FM, the louder channel was above 0 VU 60 % of the time; 4 dB less gives 2 %.
 - 0.15.2: the input level is LOCKED after the first minute of a new station (known ones start locked at the remembered level) until another station or source is chosen, or after a minute of nothing: no effect at all on dynamics (Ivan asked). Measuring goes on for the next time.
+
+## Spotify works: Soloist (official) in Music Assistant 2.10.11 -> box (Dec 26, midnight; Ivan set it up)
+- Built-in cspot: not configured on .20; Spotify refuses audio keys to unofficial players for newer accounts. Audit findings are right (null checks in TrackQueue.cpp / AccessKeyFetcher.cpp, id/secret saved unchecked): fix or remove cspot.
+- Stutter: Music Assistant's preferred protocol for the box is AirPlay (default) -> realtime UDP. Measured 9 to 12 % of packets missing, 39 % while the page was polled every 0.4 s; 4 to 7 holes a second. CONFIG_LWIP_UDP_RECVMBOX_SIZE=6 is far too small for Wi-Fi bursts: try 64 and LWIP_SO_RCVBUF=y (then queue_max means something). Sendspin (TCP, seconds of buffer) is the better path: ask Ivan before changing it in Music Assistant.
+
+## Dec 26 - stutter on Sendspin (0.15.3)
+- Three of three "Lost sync (~94 ms)" events fell on "zc_recent: played ...": saving the song to flash stops the chip ~0.1 s, as long as the sink ring.
+- Fix: recent plays, volume/sound/lights and learned input levels are written only when nothing is heard (pause, gap between songs), at a restart, or after 15 min (settings only).
+- AirPlay: UDP receive queue 6 -> 64 packets, SO_RCVBUF on (was losing 9-12 %). To be verified on the box.

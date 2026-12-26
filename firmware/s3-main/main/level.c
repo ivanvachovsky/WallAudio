@@ -85,7 +85,7 @@ static void level_task(void *arg)
                 kept = esp_timer_get_time();
             } else if (esp_timer_get_time() - kept > 120000000LL) { kept = esp_timer_get_time(); remember(); }
         }
-        if (s_save) { s_save = false; store(); }
+        if (s_save && zc_quiet()) { s_save = false; store(); }
     }
 }
 

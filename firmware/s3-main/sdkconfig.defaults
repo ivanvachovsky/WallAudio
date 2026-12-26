@@ -89,3 +89,7 @@ CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=3584
 # small pieces go to the large memory: the fast one was down to 3 kB while streaming (Dec 25)
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
+
+# AirPlay sends 125 packets a second in bursts: 6 places in the queue lost 10 % of them (Dec 26)
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
+CONFIG_LWIP_SO_RCVBUF=y
