@@ -75,6 +75,20 @@ static void vol_to(int v)
     btlink_set_volume((uint8_t)((audio_get_volume() * 127 + 50) / 100));
     net_volume_changed();
 }
+/* Paused = nothing plays, and the two keys together would play on. A new song or another station stops the music for a
+   moment too: that is not a pause, so it has to last 2 s. After his own press it shows at once; the source gets 3 s to obey. */
+static volatile bool s_paused;
+static volatile int64_t s_pause_at = -10000000;
+void ui_set_playing(bool playing, bool can_go_on)            /* four times a second, level.c */
+{
+    static int64_t since;
+    const int64_t now = esp_timer_get_time();
+    if (playing || !can_go_on) {
+        since = 0;
+        if (!can_go_on || now - s_pause_at > 3000000) s_paused = false;
+    } else if (!since) since = now;
+    else if (now - since > 2000000) s_paused = true;
+}
 /* a run of quick clicks on one key */
 static struct { int n; key_event_t key; int64_t at, gap; int vol; bool mute, bar; uint8_t style; } s_run;
 static void on_click(key_event_t ev, int64_t now, bool power_on)
@@ -122,6 +136,7 @@ static void on_key(key_event_t ev)
         if (audio_get_mute()) { audio_set_mute(false); ESP_LOGI(TAG, "keys: sound back on"); break; }     /* muted from the page */
         const int p = net_play_pause();
         ESP_LOGI(TAG, "keys: %s", p < 0 ? "nothing to play" : p ? "play" : "pause");
+        if (p == 0) { s_pause_at = now; s_paused = true; } else s_pause_at = -10000000;
         if (p >= 0) { s_bar_until = 0; s_preview_until = 0; s_opening = p; s_close_at = now; }
         break;
     }
@@ -248,9 +263,9 @@ static void ui_task(void *arg)
         } else if (moving) {                         /* music styles; the line is wired right to left */
             for (int i = 0; i < LED_LINE_N; i++) leds_set(LED_LINE0 + LED_LINE_N - 1 - i, line[i][0], line[i][1], line[i][2]);
         }
-        /* key halos: blue when the room is on, yellow while muted */
+        /* key halos: blue when the room is on, yellow while muted, purple while paused (Ivan, Dec 26) */
         uint8_t hr = 0, hg = 0, hb = 0;
-        if (room) { if (audio_get_mute()) { hr = 255; hg = 160; } else hb = 255; }
+        if (room) { if (audio_get_mute()) { hr = 255; hg = 160; } else if (s_paused) { hr = 170; hb = 200; } else hb = 255; }
         for (int i = 0; i < 2; i++) { leds_set(LED_HALO_UP0 + i, hr, hg, hb); leds_set(LED_HALO_DN0 + i, hr, hg, hb); }
         /* status dots */
         if (bt.state == ZL_ST_PAIRING) { if (blink) leds_set(LED_ST_BT, 0, 0, 255); }

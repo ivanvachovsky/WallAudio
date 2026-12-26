@@ -62,6 +62,7 @@ static void level_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(250));
         memset(&st, 0, sizeof(st));
         zc_platform()->get_state(&st);
+        ui_set_playing(st.playing, st.ctl_source && st.ctl_source[0]);
         int k = -1;
         for (int i = 0; i < KINDS; i++) if (!strcmp(st.source, KIND[i])) k = i;
         s_playing = k >= 0;

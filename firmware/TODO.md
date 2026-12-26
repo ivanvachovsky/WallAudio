@@ -182,3 +182,4 @@
 - 0.15.4: log 128 kB PSRAM (/api/log = last 12 kB, ?all=1 = everything), routine lines left out; skips and skips_ms since the start in /api/state playback; saves wait for a real pause (5 s without sound; settings at the latest after 15 min).
 - 0.15.5: + and - together, short = pause / play (was mute; muted from the page: the press brings the sound back). The light line closes / opens. After a power-off there is no "last source", so the press does nothing until something has played once.
 - LATER: ideas he may want: "Hey Zumungo, pause" (brief for Zumungo), radar pause when the room is empty.
+- 0.15.5 tried by Ivan: "works". 0.15.6: key lights purple while paused (blue on, dark room off, yellow muted, purple paused). Muted wins over paused. Sendspin does not tell pause from "queue finished", so a finished queue is purple too.
