@@ -267,7 +267,9 @@ static void ui_task(void *arg)
         /* key halos: blue when the room is on, yellow while muted, purple while paused (Ivan, Dec 26) */
         uint8_t hr = 0, hg = 0, hb = 0;
         if (room) { if (audio_get_mute()) { hr = 255; hg = 160; } else if (s_paused) { hr = 170; hb = 200; } else hb = 255; }
-        for (int i = 0; i < 2; i++) { leds_set(LED_HALO_UP0 + i, hr, hg, hb); leds_set(LED_HALO_DN0 + i, hr, hg, hb); }
+        /* one light at each key, the one towards the edge of the plate: 0 at "+", 23 at "-" (Ivan, Dec 26: two do not make a
+           halo and only confuse). The inner ones, 1 and 22, stay dark. */
+        leds_set(LED_HALO_UP0, hr, hg, hb); leds_set(LED_HALO_DN0 + 1, hr, hg, hb);
         /* status dots */
         if (bt.state == ZL_ST_PAIRING) { if (blink) leds_set(LED_ST_BT, 0, 0, 255); }
         else if (bt.state == ZL_ST_CONNECTED || bt.state == ZL_ST_STREAMING) leds_set(LED_ST_BT, 0, 0, 255);
