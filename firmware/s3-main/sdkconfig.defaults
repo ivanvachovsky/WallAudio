@@ -91,5 +91,9 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
 
 # AirPlay sends 125 packets a second in bursts: 6 places in the queue lost 10 % of them (Dec 26)
-CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 CONFIG_LWIP_SO_RCVBUF=y
+
+# A packet waiting in a program's queue sat in one of the radio's own 64 buffers. With queues of 64 (0.15.3) a few busy
+# ones could take them all, and the whole box went deaf for seconds (Dec 26). Copied to PSRAM at once, they are free again.
+CONFIG_LWIP_L2_TO_L3_COPY=y
