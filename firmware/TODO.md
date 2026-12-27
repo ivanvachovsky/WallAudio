@@ -187,3 +187,4 @@
 - 0.15.8 (handoff from the Zumungo music session): 10 "EQ <f> Hz" dB sliders over MQTT, eq_<f> in the state, <base>/eq_<f>/set. Designing a curve no longer uses doubles and sines (was 128 ms on core 0 at top priority: the music skipped at every sound change). 9,000 curves compared with the old way: at most 0.12 dB apart at a slider, 0.48 dB anywhere.
 - 0.15.8 on .20, Dec 26 17:00: sound presets changed 4 times from Zumungo with music playing: 5 ms each (was 128), no skip.
 - 0.15.9: key and status lights flashed now and then (not the bar). Presence, Wi-Fi, mute and pause were steady for 32 s, so it is not a real state. Suspect: light data sent in 64-symbol pieces, refilled by interrupt within ~60 us; a late refill spoils the rest of the chain for one picture. Now the whole chain by DMA. To be confirmed by eye.
+- 0.15.10: Auto and the slider are back for every source; each kind of source remembers its own choice. Start: Auto for radio, 0 dB by hand for the rest.
