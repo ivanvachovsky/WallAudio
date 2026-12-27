@@ -76,7 +76,8 @@ static void vol_to(int v)
     net_volume_changed();
 }
 /* Paused = nothing plays, and the two keys together would play on. A new song or another station stops the music for a
-   moment too: that is not a pause, so it has to last 2 s. After his own press it shows at once; the source gets 3 s to obey. */
+   moment too, 2 to 4 s between two songs of Music Assistant: that is not a pause, and at 2 s the keys flashed purple there
+   (Ivan, Dec 26). So it has to last 10 s. After his own press it shows at once; the source gets 3 s to obey. */
 static volatile bool s_paused;
 static volatile int64_t s_pause_at = -10000000;
 void ui_set_playing(bool playing, bool can_go_on)            /* four times a second, level.c */
@@ -87,7 +88,7 @@ void ui_set_playing(bool playing, bool can_go_on)            /* four times a sec
         since = 0;
         if (!can_go_on || now - s_pause_at > 3000000) s_paused = false;
     } else if (!since) since = now;
-    else if (now - since > 2000000) s_paused = true;
+    else if (now - since > 10000000) s_paused = true;
 }
 /* a run of quick clicks on one key */
 static struct { int n; key_event_t key; int64_t at, gap; int vol; bool mute, bar; uint8_t style; } s_run;
@@ -275,6 +276,14 @@ static void ui_task(void *arg)
         zc_wifi_t w = zc_wifi_state();                   /* green = on Wi-Fi, blinking = connecting, amber blink = setup hotspot */
         if (w == ZC_WIFI_CONNECTED) leds_set(LED_ST_WIFI, 0, 255, 0);
         else if (blink) leds_set(LED_ST_WIFI, w == ZC_WIFI_SETUP ? 255 : 0, w == ZC_WIFI_SETUP ? 140 : 255, 0);
+        {   /* every change of the key and status lights is written down: a flash without a line here is not a decision of ours */
+            static uint32_t was;
+            const uint32_t is = 1u << 31 | (hr ? hb ? 3 : 1 : 2) | bt.state << 4 | (mic_is_on() ? 256 : 0) | (s.presence ? 512 : 0) | w << 12;
+            if (is != was) {
+                ESP_LOGI(TAG, "lights: keys %s, Bluetooth %d, mics %s, presence %s, Wi-Fi %d", hr ? hb ? "purple" : "yellow" : "blue", bt.state, mic_is_on() ? "on" : "off", s.presence ? "yes" : "no", w);
+                was = is;
+            }
+        }
         leds_even(fading || (moving && style == 3));
         leds_show();
         vTaskDelay(pdMS_TO_TICKS(music || fading ? 25 : 50));
