@@ -41,9 +41,17 @@ esp_err_t leds_init(void)
     s_lock = xSemaphoreCreateMutex();
     rmt_tx_channel_config_t cfg = {
         .clk_src = RMT_CLK_SRC_DEFAULT, .gpio_num = PIN_LED_DATA,
-        .mem_block_symbols = 64, .resolution_hz = RES_HZ, .trans_queue_depth = 2,
+        /* The whole chain (28 lights x 24 bits + the pause) is prepared before the first bit goes out. In small pieces the
+           next one had to be ready within about 60 us; when Wi-Fi or the sound kept the processor busy just then, the
+           lights after that point got wrong data for one picture and flashed: the last in the chain, the key and status
+           lights, most of all (Ivan saw it, Dec 26). */
+        .mem_block_symbols = 1024, .resolution_hz = RES_HZ, .trans_queue_depth = 2, .flags.with_dma = true,
     };
-    ESP_RETURN_ON_ERROR(rmt_new_tx_channel(&cfg, &s_chan), TAG, "rmt");
+    if (rmt_new_tx_channel(&cfg, &s_chan) != ESP_OK) {       /* no memory for it: the old way, with all the channel memory there is */
+        ESP_LOGW(TAG, "no DMA for the lights");
+        cfg.mem_block_symbols = 192; cfg.flags.with_dma = false;
+        ESP_RETURN_ON_ERROR(rmt_new_tx_channel(&cfg, &s_chan), TAG, "rmt");
+    }
     rmt_simple_encoder_config_t ec = { .callback = enc_cb };
     ESP_RETURN_ON_ERROR(rmt_new_simple_encoder(&ec, &s_enc), TAG, "enc");
     ESP_RETURN_ON_ERROR(rmt_enable(s_chan), TAG, "en");
