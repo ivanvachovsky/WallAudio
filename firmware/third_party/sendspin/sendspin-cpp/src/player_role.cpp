@@ -38,6 +38,8 @@ static int64_t be64_to_host(const uint8_t* bytes) {
     return static_cast<int64_t>(val);
 }
 
+extern "C" void sendspin_data_in(void) __attribute__((weak));     /* Zumungo */
+
 namespace sendspin {
 
 // ============================================================================
@@ -233,6 +235,7 @@ void PlayerRole::Impl::build_state_fields(ClientStateMessage& msg) const {
 }
 
 SS_HOT void PlayerRole::Impl::handle_binary(const uint8_t* data, size_t len) const {
+    if (sendspin_data_in) sendspin_data_in();          /* Zumungo: time stamp for the gap recorder */
     if (this->config.audio_formats.empty()) {
         return;
     }

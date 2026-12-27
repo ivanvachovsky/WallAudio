@@ -171,7 +171,9 @@ int         net_play_pause(void);                /* 1 = plays now, 0 = paused, -
 void        net_eq_step(int dir);                /* next / previous sound preset, saved in the background */
 void        ui_set_light_style(uint8_t style);   /* zc_light_t: what the light line does with music */
 void        ui_set_playing(bool playing, bool can_go_on);     /* purple keys while paused */
-void        ui_show_mics(uint32_t ms);   /* microphone colour on the light line */
+void        ui_show_mics(uint32_t ms);
+void        netwatch_init(void);                          /* the recorder for the music gaps, netwatch.c */
+void        netwatch_tick(bool music_expected);   /* microphone colour on the light line */
 
 /* radioplay.c — decodes internet radio (MP3, AAC, HE-AAC) and plays it */
 esp_err_t   radioplay_init(uint32_t out_rate);

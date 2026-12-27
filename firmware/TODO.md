@@ -193,3 +193,8 @@
   Suspect: packets waiting in socket queues hold the Wi-Fi driver's 64 receive buffers (no L2-to-L3 copy); 0.15.3 raised the UDP queues from 6 to 64. 0.15.12: copy to PSRAM, UDP queue 32. To be proven with the same one-a-second test.
 - 0.15.13: one light at each key, the outer one (0 at "+", 23 at "-"); 1 and 22 stay dark. Nothing else changed.
 - Way of working (Ivan, Dec 26): say what, why, what could go wrong and how to go back BEFORE building; one change per version; ask before tests on the box. Reserve for Sendspin stays 1.5 MB (~8 s).
+
+## Dec 27 - music gaps
+- 0.15.12 did not cure them: 10:16 (6.7 s), 12:08 (8.3 s, mid-song), 11:44 (2.6 s at a song change). Whole box off the network, not only Sendspin (web page 10.5 s on Dec 26 17:52). Reserve is 6-7 s in truth (104.5 ms blocks of 17-22 kB, 1.26 MB).
+- Music Assistant is 2.11.2 since Dec 27 0:02: no more "Source stalled" at song ends.
+- 0.15.14 = 0.15.13 + netwatch.c, a recorder and nothing else: time stamps for radio / network software / router / music, one line per stall, one summary every 10 minutes. 160 bytes of fast memory, no task, no flash.
