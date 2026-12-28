@@ -101,6 +101,11 @@ esp_err_t sensors_init(void);
 void      sensors_get(sensors_t *out);
 void      sensors_i2c_scan(void);
 
+/* radar.c — presence sensor: settings on the page, and the coverage test */
+esp_err_t radar_start(void);
+void      radar_fill(sensors_t *out);
+int       radar_beep(void);                       /* 1 somebody came, 2 the room became empty, 0 nothing new or the test is off */
+
 /* mic.c — PDM microphones, level meter */
 esp_err_t mic_power(bool on);
 bool      mic_is_on(void);

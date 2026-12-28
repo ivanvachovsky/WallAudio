@@ -81,6 +81,7 @@ bool voice_active(void);
 #define CHIME_MIN 45
 static volatile bool s_chime, s_ask_chime;
 static volatile int64_t s_amp_until;                  /* a sound without a conversation */
+static volatile int64_t s_restore_at;                 /* room off: music stays silent until the amplifier sleeps again */
 static void chime(void)
 {
     enum { NOTE = 2080, TOTAL = NOTE + 4000 };        /* second note after 130 ms; about 0.35 s in all */
@@ -109,9 +110,30 @@ static void chime(void)
     s_tail = true;
 }
 void voice_chime_test(void) { s_ask_chime = true; }
+/* presence test: one short beep, high = somebody came, low = the room is empty. Always as loud as volume 50 %, over the
+   music, which is not touched; muted stays muted. With the room off only the beep is heard. */
+static void beep(bool here)
+{
+    enum { N = 2400 };                                /* 0.15 s */
+    const float g = audio_volume_gain(50) / fmaxf(audio_volume_gain(audio_get_volume()), 1e-3f), w = 2 * (float)M_PI * (here ? 1568.0f : 523.3f) / 16000.0f;
+    const bool cold = amp_state() != AMP_ON;
+    const int64_t now = esp_timer_get_time();
+    s_amp_until = now + 1200000;
+    if (!amp_requested()) { audio_duck(0); s_restore_at = now + 1200000; }
+    put_mono(NULL, cold ? 5600 : 320);
+    for (int i = 0; i < N; i += 160) {
+        float f[160];
+        for (int k = 0; k < 160; k++) {
+            const int t = i + k, left = N - t;
+            f[k] = 0.6f * g * sinf(w * t) * (t < 160 ? t / 160.0f : left < 480 ? left / 480.0f : 1.0f);
+        }
+        put_float(f, 160);
+    }
+    put_mono(NULL, 800);
+    s_tail = true;
+}
 void voice_wake(const char *phrase, bool with_chime) { s_chime = with_chime; vc_wake(phrase); }
 
-static volatile int64_t s_restore_at;                 /* room off: music stays silent until the amplifier sleeps again */
 bool voice_needs_amp(void)
 {
     return voice_active() || s_restore_at || esp_timer_get_time() < s_amp_until;
@@ -164,6 +186,7 @@ static void voice_task(void *arg)
     for (;;) {
         vc_loop(50);
         if (s_ask_chime) { s_ask_chime = false; if (!voice_active()) chime(); }
+        if (!voice_active()) { const int b = radar_beep(); if (b) beep(b == 1); }
         if (s_restore_at && esp_timer_get_time() > s_restore_at) { s_restore_at = 0; vTaskDelay(pdMS_TO_TICKS(150)); audio_duck(1.0f); }
     }
 }

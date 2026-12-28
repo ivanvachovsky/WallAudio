@@ -1,9 +1,8 @@
-/* VEML6030 light, SHT40 temperature/humidity (I2C), HLK-LD2410B radar (UART 256000). */
+/* VEML6030 light, SHT40 temperature/humidity (I2C). The presence radar is in radar.c. */
 #include <string.h>
 #include "zamp.h"
 #include "board.h"
 #include "driver/i2c_master.h"
-#include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_check.h"
@@ -72,53 +71,6 @@ static void i2c_task(void *arg)
     }
 }
 
-/* ---------- radar ---------- */
-static void radar_frame(const uint8_t *p, int len)
-{
-    /* p = intra-frame data: type, 0xAA, state, move(2), move_e, still(2), still_e, detect(2), ..., 0x55, 0x00 */
-    if (len < 13 || p[1] != 0xAA || (p[0] != 0x01 && p[0] != 0x02)) { s_s.radar_bad++; return; }
-    portENTER_CRITICAL(&s_mux);
-    s_s.target = p[2];
-    s_s.presence = p[2] != 0;
-    s_s.move_cm = p[3] | p[4] << 8;
-    s_s.still_cm = p[6] | p[7] << 8;
-    s_s.detect_cm = p[9] | p[10] << 8;
-    s_s.radar_frames++;
-    portEXIT_CRITICAL(&s_mux);
-}
-
-static void radar_task(void *arg)
-{
-    static const uint8_t HDR[4] = { 0xF4, 0xF3, 0xF2, 0xF1 };
-    uint8_t buf[128];
-    int n = 0;
-    int64_t last = 0;
-    for (;;) {
-        int r = uart_read_bytes(RADAR_UART, buf + n, sizeof(buf) - n, pdMS_TO_TICKS(200));
-        if (r > 0) n += r;
-        /* resync on header */
-        int i = 0;
-        while (n - i >= 6) {
-            if (memcmp(buf + i, HDR, 4) != 0) { i++; continue; }
-            int len = buf[i + 4] | buf[i + 5] << 8;
-            if (len > 100) { i++; s_s.radar_bad++; continue; }
-            if (n - i < 6 + len + 4) break;              /* wait for the rest */
-            const uint8_t *ft = buf + i + 6 + len;
-            if (ft[0] == 0xF8 && ft[1] == 0xF7 && ft[2] == 0xF6 && ft[3] == 0xF5) {
-                radar_frame(buf + i + 6, len);
-                last = xTaskGetTickCount();
-            } else {
-                s_s.radar_bad++;
-            }
-            i += 6 + len + 4;
-        }
-        if (i > 0) { memmove(buf, buf + i, n - i); n -= i; }
-        if (n == sizeof(buf)) n = 0;
-        s_s.radar_ok = last && (xTaskGetTickCount() - last) < pdMS_TO_TICKS(2000);
-        s_s.radar_pin = gpio_get_level(PIN_RADAR_OUT);
-    }
-}
-
 esp_err_t sensors_init(void)
 {
     i2c_master_bus_config_t bc = {
@@ -133,15 +85,7 @@ esp_err_t sensors_init(void)
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(s_bus, &d2, &s_sht), TAG, "sht");
     xTaskCreatePinnedToCore(i2c_task, "i2c", 3072, NULL, 3, NULL, 0);
 
-    uart_config_t uc = { .baud_rate = 256000, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
-                         .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT };
-    ESP_RETURN_ON_ERROR(uart_driver_install(RADAR_UART, 1024, 0, 0, NULL, 0), TAG, "uart");
-    ESP_RETURN_ON_ERROR(uart_param_config(RADAR_UART, &uc), TAG, "uart cfg");
-    ESP_RETURN_ON_ERROR(uart_set_pin(RADAR_UART, PIN_RADAR_TX, PIN_RADAR_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE), TAG, "pins");
-    gpio_config_t in = { .pin_bit_mask = 1ULL << PIN_RADAR_OUT, .mode = GPIO_MODE_INPUT };
-    gpio_config(&in);
-    xTaskCreatePinnedToCore(radar_task, "radar", 3072, NULL, 4, NULL, 0);
-    return ESP_OK;
+    return radar_start();
 }
 
 void sensors_get(sensors_t *out)
@@ -149,6 +93,7 @@ void sensors_get(sensors_t *out)
     portENTER_CRITICAL(&s_mux);
     *out = s_s;
     portEXIT_CRITICAL(&s_mux);
+    radar_fill(out);
 }
 
 void sensors_i2c_scan(void)

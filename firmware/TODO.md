@@ -219,3 +219,16 @@ above all, can affect it too: compare the memory sections with the previous vers
 - Memory sections identical to 0.15.15 (page text +3264 bytes, same number of 64 kB pages).
 - 0.15.15 against 0.15.14: the installer's task no longer starts at power-up, so 6 kB more fast memory is free.
 - If the Bluetooth package changes in a release, the button does not send it: install it from the file for now.
+
+## 0.15.17: presence sensor, coverage test and all adjustments (Dec 28)
+- radar_core.c (the LD2410B's serial language, tests/radar_test.c), radar.c (task, /api/radar), page section "Presence sensor".
+  Reach moving/still, sensitivity per distance with live bars, empty delay, 0.75/0.2 m steps, learn the empty room (sensor
+  firmware 2.44 and up), the sensor's own Bluetooth, factory settings. All kept by the sensor: no flash writes in the box.
+  Until the page's adjustments are opened the box only listens to the sensor, as before.
+- Coverage test: high beep = somebody, low = empty, always like volume 50 %, ends after 30 min. Played like the wake chime.
+- "Presence flash" and "Room empty after" on the page were never connected to anything: gone. Their fields in the settings
+  structure stay, unused, so that saved settings keep their layout.
+- Left out: the sensor's light threshold and output level (they only act on its output pin, which the box does not use), baud rate.
+- Against 0.15.16: every object of sendspin, airplay, spotify, resampler and audio/spin/net is byte for byte the same code.
+  Fast memory +32 bytes and two URL entries; same number of 64 kB PSRAM blocks. For that the page is now stored gzip-packed.
+- Not yet run on a real box: measure the sensor's answers, beep loudness, music while the adjustments are open.

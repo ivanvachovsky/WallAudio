@@ -19,7 +19,7 @@ section h2{font-size:15px;margin:0 0 12px;color:var(--dim);font-weight:600;lette
 .row{display:flex;align-items:center;gap:10px;margin:10px 0}
 .row>label{flex:0 0 120px;color:var(--dim);font-size:14px}
 .row>.grow{flex:1}
-input[type=text],input[type=password],input[type=url],select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:16px}
+input[type=text],input[type=password],input[type=url],input[type=number],select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:16px}
 input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 button{background:#262b31;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 14px;font-size:15px;cursor:pointer}
 button.primary{background:var(--acc);border-color:var(--acc);color:#04111f;font-weight:600}
@@ -60,6 +60,8 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .kv span:nth-child(odd){color:var(--dim)}
 .msg{font-size:14px;margin-top:8px;min-height:18px}
 .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+.rdg{margin:14px 0 4px}.rdg.off{opacity:.45}.rdg b{font-size:14px}.rdl{display:grid;grid-template-columns:58px 1fr 34px;gap:8px;align-items:center;font-size:13px;color:var(--dim)}
+.rdb{height:6px;margin:4px 8px 0;border-radius:3px;background:#0d0f11;overflow:hidden}.rdb i{display:block;height:100%;width:0;background:var(--dim)}.rdb i.y{background:var(--ok)}
 .hide{display:none!important}
 details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
 .setup h1{font-size:24px} .setup p{color:var(--dim)}
@@ -247,9 +249,37 @@ details summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:8px}
   <div class="row"><label>Brightness</label><div class="grow"><input type="range" id="ledmax" min="0" max="100"></div><div id="ledmaxv" style="min-width:44px;text-align:right"></div></div>
   <p class="sub">The lights follow the room: brighter by day, dimmer at night. With the room off they are all dark.</p>
   <p class="sub">On the box: the first click on + or − shows the volume, the next ones change it. Click + twice quickly for the next light style, − twice quickly for dark. With the room off, any press switches it on.</p>
-  <div class="row"><label>Presence flash</label><div class="grow"><select id="pflash"><option value="0">Off</option><option value="1">On (setup aid)</option></select></div></div>
-  <div class="row"><label>Room empty after</label><div class="grow"><select id="pclear">
-    <option>10</option><option>30</option><option>60</option><option>120</option><option>300</option><option>600</option></select></div><span class="sub">s</span></div>
+</section>
+
+<section id="radar" class="hide">
+  <h2>Presence sensor</h2>
+  <div class="now" id="rd_now"></div>
+  <div class="row"><label>Coverage test</label><div class="grow"><select id="rd_beep"><option value="0">Off</option><option value="1">Beep for 30 minutes</option></select></div></div>
+  <p class="sub">Walk around the room and listen: a short high beep when the sensor notices you, a short low one when it takes the room for empty. The beeps are always as loud as volume 50 %, also over music. They are not heard while the box is muted.</p>
+  <details id="rd_adj"><summary>Adjust the sensor</summary>
+    <p class="sub hide" id="rd_wait">Reading the sensor…</p>
+    <div id="rd_set" class="hide">
+      <div class="row"><label>Room empty after</label><div class="grow"><input type="number" id="rd_empty" min="1" max="65535" inputmode="numeric"></div><span class="sub">seconds</span></div>
+      <p class="sub">How long the sensor must see nobody. For the coverage test, a short time like 2 seconds is easier; set it back afterwards.</p>
+      <div class="row"><label>Reach, moving</label><div class="grow"><select id="rd_mg"></select></div></div>
+      <div class="row"><label>Reach, sitting still</label><div class="grow"><select id="rd_sg"></select></div></div>
+      <p class="sub">Everything farther away is ignored.</p>
+      <details><summary>Sensitivity by distance</summary>
+        <p class="sub">The bar shows what the sensor receives right now, the slider how much it needs. Green means it counts as somebody. Slider to the left: more sensitive. Slider at 100: never at this distance, for example where a fan or a curtain moves.</p>
+        <div id="rd_gates"></div>
+      </details>
+      <details><summary>More</summary>
+        <div id="rd_learnbox" class="hide"><p class="sub">Learn the empty room: the sensor measures for itself what the room looks like with nobody in it, and sets the sensitivity to match. Press, leave the room within 10 seconds and stay out for 20 seconds. Fans and curtains should move as usual.</p>
+          <div class="btns"><button id="rd_learn">Learn the empty room</button></div></div>
+        <div class="row hide" id="rd_finebox"><label>Distance steps</label><div class="grow"><select id="rd_fine"></select></div></div>
+        <div class="row hide" id="rd_btbox"><label>Its own Bluetooth</label><div class="grow"><select id="rd_bt"><option value="1">On</option><option value="0">Off</option></select></div></div>
+        <p class="sub hide" id="rd_bttext">The sensor has its own small Bluetooth radio, only for its maker’s phone app. The box does not need it; music over Bluetooth is separate.</p>
+        <div class="btns"><button id="rd_fac">Factory settings</button></div>
+        <p class="sub" id="rd_fw"></p>
+      </details>
+    </div>
+  </details>
+  <div class="msg" id="rd_msg"></div>
 </section>
 
 <section id="sensors" class="hide">
@@ -371,6 +401,80 @@ async function vcPoll(){
 $('vc_talk').onclick=async()=>{const act=$('vc_talk').textContent==='Stop';
   try{const r=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:act?'{"stop":true}':'{"talk":true}'});const j=await r.json();if(!j.ok)throw new Error(j.error);setTimeout(vcPoll,150)}catch(e){msg('vc_msg',e.message,false)}};
 setTimeout(vcPoll,500);
+/* ---------- presence sensor (radar.c): its settings live in the sensor ---------- */
+let RD=null,rdT=0,rdMine=false,rdPend={},rdSent=0,rdBuilt='';
+const rdFt=/^en-(US|LR)|^my/i.test(navigator.language||'');
+const rdStep=()=>RD&&RD.fine?20:75;
+const rdDist=cm=>rdFt?(cm<61?Math.round(cm/2.54)+' in':(cm/30.48).toFixed(1).replace(/\.0$/,'')+' ft'):(cm/100).toFixed(cm%100?2:0)+' m';
+const rdOpen=()=>$('rd_adj').open&&!document.hidden;
+async function rdPoll(){
+  clearTimeout(rdT);
+  try{const r=await fetch('/api/radar'+(rdOpen()?'?watch=1':''),{cache:'no-store'});if(r.status===404)return;RD=await r.json();rdDraw();rdFlush()}catch(e){}
+  rdT=setTimeout(rdPoll,document.hidden?10000:rdOpen()?500:3000);
+}
+function rdDraw(){
+  $('radar').classList.remove('hide');
+  const d=RD.target&1?RD.move_cm:RD.still_cm;
+  $('rd_now').textContent=RD.learning?'Learning the empty room: please stay out…':!RD.ok?'The sensor does not answer':!RD.presence?'Nobody here':'Somebody here, '+(RD.target&1?'moving':'still')+(d?', about '+rdDist(d)+' away':'');
+  if(document.activeElement!==$('rd_beep'))$('rd_beep').value=RD.beep_s?1:0;
+  const known='move' in RD;
+  $('rd_wait').classList.toggle('hide',known);$('rd_wait').textContent=RD.error&&!known?RD.error+'.':'Reading the sensor…';
+  $('rd_set').classList.toggle('hide',!known);
+  if(rdMine&&!RD.busy&&!Object.keys(rdPend).length&&!RD.learning){if(RD.error)msg('rd_msg',RD.error+'.',false);else if(RD.note)msg('rd_msg',RD.note,true)}
+  if(!known)return;
+  const key=''+RD.fine;
+  if(rdBuilt!==key){rdBuilt=key;rdBuild()}
+  const quiet=!RD.busy&&!Object.keys(rdPend).length&&Date.now()-rdSent>1500;   /* do not pull a slider back while it is being saved */
+  const put=(id,v)=>{const e=$(id);if(quiet&&document.activeElement!==e)e.value=v};
+  put('rd_empty',RD.empty_s);put('rd_mg',RD.move_gate);put('rd_sg',RD.still_gate);
+  $('rd_learnbox').classList.toggle('hide',!RD.can_learn);$('rd_learn').disabled=RD.learning;
+  $('rd_finebox').classList.toggle('hide',!('fine' in RD));put('rd_fine',RD.fine?1:0);
+  $('rd_btbox').classList.toggle('hide',!('bt' in RD));$('rd_bttext').classList.toggle('hide',!('bt' in RD));put('rd_bt',RD.bt?1:0);
+  $('rd_fw').textContent='Sensor firmware '+RD.fw;
+  for(let g=0;g<9;g++)for(const k of ['move','still']){
+    const e=$('rd_'+k+g);if(!e)continue;
+    if(quiet&&!e.dataset.hold)e.value=RD[k][g];
+    $('rd_'+k+'v'+g).textContent=e.value;
+    const live=RD['live_'+k],b=$('rd_'+k+'b'+g),reach=g<=RD[k+'_gate'];
+    b.style.width=(live?live[g]:0)+'%';b.className=live&&reach&&live[g]>+e.value?'y':'';
+  }
+  for(let g=0;g<9;g++)$('rd_g'+g).classList.toggle('off',g>Math.max(RD.move_gate,RD.still_gate));
+}
+function rdBuild(){
+  const st=rdStep(),o=[];for(let g=2;g<9;g++)o.push(`<option value="${g}">${rdDist(g*st)}</option>`);
+  $('rd_mg').innerHTML=$('rd_sg').innerHTML=o.join('');
+  $('rd_fine').innerHTML=`<option value="0">${rdDist(75)}, up to ${rdDist(600)}</option><option value="1">${rdDist(20)}, up to ${rdDist(160)}</option>`;
+  const line=(k,g,t)=>`<div class="rdl"><span>${t}</span><div><div class="rdb"><i id="rd_${k}b${g}"></i></div><input type="range" min="0" max="100" id="rd_${k}${g}" aria-label="${t}, ${g?rdDist(g*st):'at the box'}"></div><span id="rd_${k}v${g}" style="text-align:right"></span></div>`;
+  let h='';for(let g=0;g<9;g++)h+=`<div class="rdg" id="rd_g${g}"><b>${g?'About '+rdDist(g*st):'Right at the box'}</b>${line('move',g,'Moving')}${g>1?line('still',g,'Still'):''}</div>`;
+  $('rd_gates').innerHTML=h;
+  for(let g=0;g<9;g++)for(const k of ['move','still']){const e=$('rd_'+k+g);if(!e)continue;
+    e.oninput=()=>{e.dataset.hold='1';$('rd_'+k+'v'+g).textContent=e.value};
+    e.onchange=()=>{const s=rdPend.sens=rdPend.sens||[];let x=s.find(y=>y.g===g);if(!x)s.push(x={g});x[k]=+e.value;delete e.dataset.hold;rdGo()}}
+}
+/* one change after the other: the next one waits here until the sensor has taken the last */
+const rdGo=()=>{rdMine=true;rdSent=Date.now();msg('rd_msg','Saving…');rdFlush()};
+let rdBusy=false;
+async function rdFlush(){
+  if(rdBusy||!Object.keys(rdPend).length||!RD||RD.busy||RD.learning)return;
+  const o=rdPend;rdPend={};rdBusy=true;rdSent=Date.now();RD.busy=true;
+  try{const r=await fetch('/api/radar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});const j=await r.json();
+    if(!j.ok){if(/^Still saving/.test(j.error)){const m=rdPend.sens;Object.assign(rdPend,{...o,...rdPend});if(m&&o.sens)rdPend.sens=[...o.sens.filter(a=>!m.some(b=>b.g===a.g)),...m.map(b=>({...(o.sens.find(a=>a.g===b.g)||{}),...b}))]}else{msg('rd_msg',j.error+'.',false);rdMine=false}}
+  }catch(e){msg('rd_msg','Not saved: '+e.message,false);rdMine=false}
+  rdBusy=false;clearTimeout(rdT);rdT=setTimeout(rdPoll,300);
+}
+const rdPut=o=>{Object.assign(rdPend,o);rdGo()};
+$('rd_beep').onchange=async e=>{const on=e.target.value==='1';e.target.blur();
+  try{await fetch('/api/radar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({beep:on})});rdPoll()}catch(x){msg('rd_msg','Not changed: '+x.message,false)}};
+$('rd_empty').onchange=e=>{const v=Math.min(65535,Math.max(1,Math.round(+e.target.value)||5));e.target.value=v;e.target.blur();rdPut({empty_s:v})};
+$('rd_mg').onchange=e=>{e.target.blur();rdPut({move_gate:+e.target.value})};
+$('rd_sg').onchange=e=>{e.target.blur();rdPut({still_gate:+e.target.value})};
+$('rd_fine').onchange=e=>{e.target.blur();rdPut({fine:e.target.value==='1'})};
+$('rd_bt').onchange=e=>{e.target.blur();rdPut({bt:e.target.value==='1'})};
+$('rd_fac').onclick=()=>{if(confirm('Set the presence sensor back to its factory settings?'))rdPut({factory:true})};
+$('rd_learn').onclick=()=>{if(confirm('Start now? Leave the room within 10 seconds and stay out for 20 seconds.'))rdPut({learn:true})};
+$('rd_adj').ontoggle=e=>{if(e.target===$('rd_adj'))rdPoll()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rdPoll()});
+setTimeout(rdPoll,700);
 let WW=null;
 async function wwPoll(){
   try{const r=await fetch('/api/wakeword');if(r.status===404)return;WW=await r.json()}catch(e){setTimeout(wwPoll,5000);return}
@@ -447,8 +551,6 @@ function drawSettings(){
   $('bal').value=C.balance||0;$('balv').textContent=balText(C.balance||0);
   $('maxvol').value=C.max_volume;$('maxvolv').textContent=C.max_volume+' %';
   $('light').value=C.light_style;$('lighteq').classList.toggle('hide',C.light_style!==4);$('ledmax').value=C.led_max;$('ledmaxv').textContent=C.led_max+' %';
-  $('pflash').value=C.presence_flash?1:0;
-  const pc=$('pclear');if(![...pc.options].some(o=>+o.value===C.presence_clear_s))pc.add(new Option(C.presence_clear_s,C.presence_clear_s));pc.value=C.presence_clear_s;
   $('rate').value=C.audio_rate;
   $('mq_uri').value=C.mqtt_uri.replace(/^mqtt:\/\//,'');$('mq_user').value=C.mqtt_user;$('mq_pass').placeholder=C.mqtt_pass_set?'(saved)':'';
   const pr=$('presets');pr.innerHTML='';const sl=$('r_slot');sl.innerHTML='';
@@ -653,8 +755,6 @@ $('bal').ondblclick=e=>{e.target.value=0;$('balv').textContent=balText(0);C.bala
 $('maxvol').oninput=e=>{$('maxvolv').textContent=e.target.value+' %'};$('maxvol').onchange=e=>save({max_volume:+e.target.value});
 $('light').onchange=e=>{C.light_style=+e.target.value;save({light_style:C.light_style});drawSettings()};
 $('ledmax').oninput=e=>{$('ledmaxv').textContent=e.target.value+' %'};$('ledmax').onchange=e=>save({led_max:+e.target.value});
-$('pflash').onchange=e=>save({presence_flash:e.target.value==='1'});
-$('pclear').onchange=e=>save({presence_clear_s:+e.target.value});
 $('rate').onchange=e=>save({audio_rate:+e.target.value});
 $('roomsave').onclick=async()=>{const v=$('roomname').value.trim();if(!v)return;await save({room:v});loadState()};
 $('mq_save').onclick=async()=>{const u=$('mq_uri').value.trim(),o={mqtt_uri:u?(u.includes('://')?u:'mqtt://'+u):'',mqtt_user:$('mq_user').value.trim()};

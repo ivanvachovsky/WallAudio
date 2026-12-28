@@ -29,8 +29,8 @@
 #include "freertos/task.h"
 
 static const char *TAG = "web";
-extern const char index_html_start[] asm("_binary_index_html_start");
-extern const char index_html_end[]   asm("_binary_index_html_end");
+extern const char index_gz_start[] asm("_binary_index_html_gz_start");
+extern const char index_gz_end[]   asm("_binary_index_html_gz_end");
 
 static esp_err_t send_json(httpd_req_t *r, cJSON *j)
 {
@@ -86,7 +86,8 @@ static esp_err_t h_index(httpd_req_t *r)
 {
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
-    return httpd_resp_send(r, index_html_start, index_html_end - index_html_start - 1);   /* drop the embed's trailing NUL */
+    httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
+    return httpd_resp_send(r, index_gz_start, index_gz_end - index_gz_start);
 }
 
 /* Anything unknown goes to the page: this is what makes phones pop the setup page up. */
