@@ -207,7 +207,7 @@
 - 0.15.15 = 0.15.14 + the installer's task gets enough stack (12 kB, only once the installer talks; 6 kB overflowed when a
   room or Wi-Fi was saved: the board restarted and the page said "no answer", though everything was saved). The task logs
   what it never used. Streamer .20 stays on 0.15.14 for the gap recording. Back: put the 0.15.14 file and manifest back.
-- 0.15.15 proven on two real boards (Pool Bath and one more): one pass, 5432 of 12288 bytes never used.
+- 0.15.15 proven on a real board (Pool Bath): one pass, 5432 of 12288 bytes never used.
 
 ## Standing rule from Ivan (Dec 28)
 Never touch anything of the music streaming in a new version without asking him first. Unrelated changes, memory use
