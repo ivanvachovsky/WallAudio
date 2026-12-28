@@ -207,3 +207,15 @@
 - 0.15.15 = 0.15.14 + the installer's task gets enough stack (12 kB, only once the installer talks; 6 kB overflowed when a
   room or Wi-Fi was saved: the board restarted and the page said "no answer", though everything was saved). The task logs
   what it never used. Streamer .20 stays on 0.15.14 for the gap recording. Back: put the 0.15.14 file and manifest back.
+- 0.15.15 proven on two real boards (Pool Bath and one more): one pass, 5432 of 12288 bytes never used.
+
+## Standing rule from Ivan (Dec 28)
+Never touch anything of the music streaming in a new version without asking him first. Unrelated changes, memory use
+above all, can affect it too: compare the memory sections with the previous version before every release and tell him.
+
+## 0.15.16: update button on the box's page (Dec 28)
+- Only components/zcore/www/index.html. "Firmware update" shows installed and newest version (manifest.json of the install
+  page, fetched by the browser, only when that section is opened) and a button. Nothing installs by itself.
+- Memory sections identical to 0.15.15 (page text +3264 bytes, same number of 64 kB pages).
+- 0.15.15 against 0.15.14: the installer's task no longer starts at power-up, so 6 kB more fast memory is free.
+- If the Bluetooth package changes in a release, the button does not send it: install it from the file for now.
