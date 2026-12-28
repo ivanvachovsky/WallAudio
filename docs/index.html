@@ -108,6 +108,39 @@ async function loadManifest() {
   $('ver').textContent = manifest.version;
 }
 
+/* The ESP32-S3's own USB port. A reset over it keeps the start-up mode the chip was powered up in, so a board that
+   was plugged in with BOOT held stays in "waiting for download". The chip's own watchdog restarts everything
+   and reads the BOOT pin again. */
+const ownUsb = info => info.usbVendorId === 0x303a && info.usbProductId === 0x1001;
+async function watchdogRestart(loader) {
+  await loader.writeReg(0x6000812C, (await loader.readReg(0x6000812C) & ~1) >>> 0);   // no forced download mode
+  await loader.writeReg(0x600080B0, 0x50D83AA1);                                      // unlock
+  await loader.writeReg(0x6000809C, 2000);                                            // about 15 ms
+  try {                                                  // it may be gone before it can answer these two
+    await loader.writeReg(0x60008098, ((1 << 31) | (5 << 28) | (1 << 8) | 2) >>> 0);  // restart the whole chip
+    await loader.writeReg(0x600080B0, 0);
+  } catch (_) {}
+}
+async function samePorts(port, info) {
+  return [port, ...(await navigator.serial.getPorts()).filter(p => {
+    const i = p.getInfo(); return p !== port && i.usbVendorId === info.usbVendorId && i.usbProductId === info.usbProductId; })];
+}
+/* a board left in "waiting for download": start its firmware. Does nothing to one that is running. */
+async function wake(port, info) {
+  for (const p of await samePorts(port, info)) {
+    const transport = new Transport(p, false);
+    let ok = false;
+    try {
+      const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200,
+        terminal: { clean() {}, writeLine(d) { log(d + '\n'); }, write(d) { log(d); } } });
+      await loader.main('no_reset');
+      if (loader.chip.CHIP_NAME === 'ESP32-S3') { await watchdogRestart(loader); ok = true; }
+    } catch (_) {}
+    try { await transport.disconnect(); } catch (_) {}
+    if (ok) { await sleep(2500); return; }
+  }
+}
+
 /* ---------- 1. flash ---------- */
 async function install() {
   const port = await navigator.serial.requestPort({ filters: FILTERS });
@@ -143,8 +176,9 @@ async function install() {
       reportProgress: (i, written, total) => { bar(written / total * 100); detail(Math.round(written / 1024) + ' of ' + Math.round(total / 1024) + ' kB'); },
     });
     status('Installed. Restarting the board…'); detail(''); bar(null);
-    /* boot pin released (DTR off), then a reset pulse on EN (RTS): the board starts the new firmware */
-    await loader.after('custom_reset', false, 'D0|R1|W120|R0');
+    if (chip === 'ESP32-S3' && ownUsb(info)) await watchdogRestart(loader);
+    /* USB-to-serial boards: boot pin released (DTR off), then a reset pulse on EN (RTS) */
+    else await loader.after('custom_reset', false, 'D0|R1|W120|R0');
   } catch (e) {
     try { await transport.disconnect(); } catch (_) {}
     return fail('Installing failed.', e.message);
@@ -156,7 +190,7 @@ async function install() {
     $('done_hint').textContent = 'Unplug it and wire it to the ESP32-S3 as described in the chat. The S3 shows it under Details on its page.';
     return;
   }
-  await sleep(1500);
+  await sleep(2500);
   await improvSetup(port, info);
 }
 
@@ -173,7 +207,7 @@ const enc = s => [...new TextEncoder().encode(s)];
 const rpc = (cmd, data = []) => packet(3, [cmd, data.length, ...data]);
 
 class Improv {
-  constructor(port) { this.port = port; this.buf = []; this.waiters = []; this.listeners = []; this.text = ''; }
+  constructor(port) { this.port = port; this.buf = []; this.waiters = []; this.listeners = []; this.text = ''; this.dead = false; this.asleep = false; }
   async open() {
     await this.port.open({ baudRate: 115200 });
     this.writer = this.port.writable.getWriter();
@@ -194,6 +228,7 @@ class Improv {
         for (const b of value) this.byte(b);
       }
     } catch (_) {}
+    this.dead = true;                                    // the USB port went away
   }
   byte(b) {
     this.buf.push(b);
@@ -204,7 +239,7 @@ class Improv {
       for (let i = 0; i < n; i++) if (this.buf[i] !== HDR[i]) { match = false; break; }
       if (match) break;
       const c = this.buf.shift();
-      if (c === 10) { if (this.text.trim()) log(this.text + '\n'); this.text = ''; } else if (c !== 13) this.text += String.fromCharCode(c);
+      if (c === 10) { if (this.text.includes('waiting for download')) this.asleep = true; if (this.text.trim()) log(this.text + '\n'); this.text = ''; } else if (c !== 13) this.text += String.fromCharCode(c);
     }
     if (this.buf.length >= 9) {
       const len = this.buf[8], total = 9 + len + 1;
@@ -239,9 +274,7 @@ class Improv {
 async function openImprov(port, info) {
   // the board's USB may drop and come back while it restarts: keep trying, and look for it again
   for (let t = 0; t < 40; t++) {
-    const ports = [port, ...(await navigator.serial.getPorts()).filter(p => {
-      const i = p.getInfo(); return p !== port && i.usbVendorId === info.usbVendorId && i.usbProductId === info.usbProductId; })];
-    for (const p of ports) {
+    for (const p of await samePorts(port, info)) {
       const c = new Improv(p);
       try { await c.open(); return c; } catch (_) {}
     }
@@ -254,9 +287,17 @@ async function improvSetup(port, info) {
   status('Waiting for the board to start…'); detail('');
   io = await openImprov(port, info);
   if (!io) return fail('The board did not come back after restarting.', 'Unplug it, plug it back in, then click "Wi-Fi setup only".');
-  let infoMsg = null;
-  for (let t = 0; t < 25 && !infoMsg; t++) {             // the firmware needs a few seconds to start
-    io.send(rpc(3));
+  let infoMsg = null, woken = false;
+  for (let t = 0; t < 30 && !infoMsg; t++) {             // the firmware needs a few seconds to start
+    const stuck = !woken && ownUsb(info) && (io.asleep || t === 10);
+    if (io.dead || stuck) {
+      await io.close();
+      if (stuck) { woken = true; status('Starting the board…'); await wake(port, info); status('Waiting for the board to start…'); }
+      else await sleep(500);
+      io = await openImprov(port, info);
+      if (!io) return fail('The board did not come back after restarting.', 'Unplug it, plug it back in, then click "Wi-Fi setup only".');
+    }
+    io.send(rpc(3)).catch(() => {});
     try { infoMsg = await io.wait(m => m.type === 4 && m.cmd === 3, 1000); } catch (_) {}
   }
   if (!infoMsg) {

@@ -198,3 +198,9 @@
 - 0.15.12 did not cure them: 10:16 (6.7 s), 12:08 (8.3 s, mid-song), 11:44 (2.6 s at a song change). Whole box off the network, not only Sendspin (web page 10.5 s on Dec 26 17:52). Reserve is 6-7 s in truth (104.5 ms blocks of 17-22 kB, 1.26 MB).
 - Music Assistant is 2.11.2 since Dec 27 0:02: no more "Source stalled" at song ends.
 - 0.15.14 = 0.15.13 + netwatch.c, a recorder and nothing else: time stamps for radio / network software / router / music, one line per stall, one summary every 10 minutes. 160 bytes of fast memory, no task, no flash.
+
+## Install page: one pass (Dec 27)
+- A board plugged in with BOOT held stayed in "waiting for download" after installing: a reset over the ESP32-S3's own
+  USB keeps the start-up mode. docs/index.html now restarts it with the chip's watchdog (as esptool does), and
+  "Wi-Fi setup only" wakes a board stuck like that. Watchdog restart proven on one real board (MAC ...66:f0);
+  the whole new page only against a simulated board so far. Back: `git revert` of this commit. Firmware unchanged.
