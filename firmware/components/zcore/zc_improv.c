@@ -181,6 +181,8 @@ static void improv_task(void *arg)
         if (xQueueReceive(s_q, pkt, portMAX_DELAY) != pdTRUE) continue;
         n = 9 + pkt[8] + 1;
         handle(pkt, n);
+        if (pkt[9] == C_WIFI || pkt[9] == C_NAME)
+            ESP_LOGI(TAG, "setup task: %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
     }
 }
 
@@ -188,7 +190,16 @@ void zc_improv_init(void (*write_fn)(const uint8_t *d, size_t n))
 {
     s_write = write_fn;
     s_q = xQueueCreate(2, sizeof(s_buf));
-    xTaskCreate(improv_task, "zc_improv", 6144, NULL, 5, NULL);
+}
+
+/* Saving the room or the Wi-Fi runs everything a changed setting touches (flash, sound, names on the network) on this
+   task: 6 kB was too little, and the board restarted instead of answering the installer (Dec 27). The task starts with
+   the installer's first packet, so a box in the wall does not give up fast memory for it. */
+static void start_task(void)
+{
+    static bool on;
+    if (!on) on = xTaskCreate(improv_task, "zc_improv", 12288, NULL, 5, NULL) == pdPASS;
+    if (!on) on = xTaskCreate(improv_task, "zc_improv", 8192, NULL, 5, NULL) == pdPASS;     /* no piece that large free */
 }
 
 /* Feed every byte read from the port. Bytes that turn out not to be Improv go to passthrough. */
@@ -209,7 +220,7 @@ void zc_improv_feed(uint8_t b, void (*passthrough)(uint8_t))
         if (s_n == want) {
             uint8_t sum = 0;
             for (size_t i = 0; i < want - 1; i++) sum += s_buf[i];
-            if (sum == s_buf[want - 1]) { if (s_q) xQueueSend(s_q, s_buf, 0); }
+            if (sum == s_buf[want - 1]) { if (s_q) { start_task(); xQueueSend(s_q, s_buf, 0); } }
             else send_error(E_INVALID);
             s_n = 0;
         }

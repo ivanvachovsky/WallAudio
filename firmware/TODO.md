@@ -204,3 +204,6 @@
   USB keeps the start-up mode. docs/index.html now restarts it with the chip's watchdog (as esptool does), and
   "Wi-Fi setup only" wakes a board stuck like that. Watchdog restart proven on one real board (MAC ...66:f0);
   the whole new page only against a simulated board so far. Back: `git revert` of this commit. Firmware unchanged.
+- 0.15.15 = 0.15.14 + the installer's task gets enough stack (12 kB, only once the installer talks; 6 kB overflowed when a
+  room or Wi-Fi was saved: the board restarted and the page said "no answer", though everything was saved). The task logs
+  what it never used. Streamer .20 stays on 0.15.14 for the gap recording. Back: put the 0.15.14 file and manifest back.
